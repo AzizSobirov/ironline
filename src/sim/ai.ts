@@ -9,7 +9,7 @@ import { findSpot, type Lane } from './ai/placement';
 
 const MIN = 1200; // 1 daqiqa = 1200 tik
 /** HQ qurolining "armiya qiymati" ekvivalenti (kredit). */
-const HQ_GUN_VALUE = 500;
+const HQ_GUN_VALUE = 800;
 /** To'lqin bitta nishonga shuncha tikdan ko'p urinmaydi. */
 const TARGET_TIMEOUT = 2 * MIN;
 
@@ -36,10 +36,14 @@ interface Snap {
   extractors: Entity[];
   turrets: Entity[];
   aaTurrets: Entity[];
+  /** Kredit zavodlari (barcha darajalar). Ekstraktor/turret/zenit/maskan ro'yxatlari ham oila bo'yicha (T1..T3). */
+  mints: Entity[];
+  /** Tayyor, yangilanishi navbatda bo'lmagan va keyingi darajasi bor binolar (ekstraktordan boshqa: HQ, turret, zenit, kredit zavodi, maskan). Id tartibida. */
+  upgradableOther: Entity[];
   bays: Entity[];
-  /** Tayyor, navbati bo'sh oddiy ekstraktorlar (T2 ga yangilash mumkin). */
+  /** Tayyor, yangilanishi navbatda bo'lmagan va keyingi darajasi bor ekstraktorlar (T1 va T2). */
   upgradable: Entity[];
-  /** Hozir yangilanayotgan ekstraktorlar soni. */
+  /** Hozir yangilanayotgan (navbatida yangilanish bor) binolar soni. */
   upgrading: number;
   buildings: Entity[];
   sites: Entity[];
@@ -85,6 +89,55 @@ function valueOf(e: Entity): number {
   return idiv(d.cost * Math.max(0, e.hp), d.hp);
 }
 
+/** To'liq narx: yangilangan bino uchun asos binosi narxi ham qo'shiladi (turret_t2 = turret + yangilanish). */
+function fullCost(defId: string): number {
+  const d = getDef(defId);
+  return d.cost + (d.upgradeFrom ? fullCost(d.upgradeFrom) : 0);
+}
+
+/** Yangilanish zanjirining ildizi ("oila"): turret_t3 -> turret, hq_t2 -> hq. */
+function familyOf(defId: string): string {
+  let id = defId;
+  for (let d = getDef(id); d.upgradeFrom; d = getDef(id)) id = d.upgradeFrom;
+  return id;
+}
+
+/** Daraja: ildiz = 1, har yangilanish +1. */
+function tierOf(defId: string): number {
+  let n = 1;
+  for (let d = getDef(defId); d.upgradeFrom; d = getDef(d.upgradeFrom)) n++;
+  return n;
+}
+
+const nextCache = new Map<string, string | null>();
+/** Bino qaysi binoga yangilanadi (def.builds ichidagi upgradeFrom === shu id bo'lgan bino), yo'q bo'lsa null. */
+function nextUpgrade(defId: string): string | null {
+  let r = nextCache.get(defId);
+  if (r !== undefined) return r;
+  r = null;
+  for (const b of getDef(defId).builds) {
+    const bd = getDef(b);
+    if (bd.category === 'building' && bd.upgradeFrom === defId) {
+      r = b;
+      break;
+    }
+  }
+  nextCache.set(defId, r);
+  return r;
+}
+
+/** Navbatda yangilanish (bino) bormi. */
+function hasUpgradeQueued(e: Entity): boolean {
+  for (const q of e.queue) if (getDef(q.defId).category === 'building') return true;
+  return false;
+}
+
+/** Jangovar birliklar (armiya hajmini hisoblash uchun). */
+const ARMY_IDS = [
+  'light_tank', 'heavy_tank', 'artillery', 'aa_truck', 'gunship', 'bomber', 'interceptor', 'titan',
+  'flame_tank', 'laser_tank', 'missile_tank', 'mammoth', 'heavy_gunship', 'heavy_bomber',
+];
+
 function clampPct(v: number): number {
   return v < 0 ? 0 : v > 100 ? 100 : v;
 }
@@ -121,8 +174,12 @@ export class AiController {
   private staleTargetId = 0;
   private enemyAirSeen = false;
   private lastThreatTick = -100000;
+  /** Oxirgi bazaga hujum epizodlarining boshlanish tiklari (eng ko'pi 4 ta). */
+  private readonly threatEpisodes: number[] = [];
   /** Kredit idleMoney'dan yuqori bo'lgan paytdan beri (tik), -1 = hozir emas. */
   private richSince = -1;
+  /** Shu o'ylashdagi xavfsiz bo'sh resurs nuqtalari soni (builders() hisoblaydi). */
+  private freeNodeCount = 0;
   private lastWaveEnd = 0;
 
   private cmds: Command[] = [];
@@ -177,6 +234,8 @@ export class AiController {
       extractors: [],
       turrets: [],
       aaTurrets: [],
+      mints: [],
+      upgradableOther: [],
       bays: [],
       upgradable: [],
       upgrading: 0,
@@ -205,7 +264,8 @@ export class AiController {
         if (d.category === 'building') {
           s.buildings.push(e);
           if (e.built < d.buildTime) s.sites.push(e);
-          switch (e.defId) {
+          const fam = familyOf(e.defId);
+          switch (fam) {
             case 'hq':
               if (!s.hq) s.hq = e;
               break;
@@ -220,13 +280,6 @@ export class AiController {
               break;
             case 'extractor':
               s.extractors.push(e);
-              if (e.built >= d.buildTime) {
-                if (e.queue.length) s.upgrading++;
-                else s.upgradable.push(e);
-              }
-              break;
-            case 'extractor_t2':
-              s.extractors.push(e);
               break;
             case 'repair_bay':
               s.bays.push(e);
@@ -237,6 +290,17 @@ export class AiController {
             case 'aa_turret':
               s.aaTurrets.push(e);
               break;
+            case 'mint':
+              s.mints.push(e);
+              break;
+          }
+          // yangilanish: tayyor bino, def.builds ichida keyingi daraja bor, navbatda yangilanish yo'q
+          if (e.built >= d.buildTime) {
+            if (hasUpgradeQueued(e)) s.upgrading++;
+            else if (nextUpgrade(e.defId)) {
+              if (fam === 'extractor') s.upgradable.push(e);
+              else s.upgradableOther.push(e);
+            }
           }
           for (const q of e.queue) s.queued.set(q.defId, (s.queued.get(q.defId) ?? 0) + 1);
         } else {
@@ -251,7 +315,7 @@ export class AiController {
           if (d.weapon && e.built >= d.buildTime) {
             s.enemyThreats.push(e);
             if (!d.isCommander) s.enemyDefense++;
-            if (d.weapon.targetsGround) s.enemyStaticV += d.isCommander ? HQ_GUN_VALUE : idiv(d.cost * e.hp, d.hp);
+            if (d.weapon.targetsGround) s.enemyStaticV += d.isCommander ? HQ_GUN_VALUE : idiv(fullCost(e.defId) * e.hp, d.hp);
           }
         } else {
           s.enemyUnits.push(e);
@@ -263,9 +327,11 @@ export class AiController {
             s.enemyThreats.push(e);
             const v = valueOf(e);
             s.enemyArmyV += v;
-            if (e.defId === 'scout' || e.defId === 'light_tank' || e.defId === 'hover') s.enemyLightV += v;
-            else if (e.defId === 'heavy_tank' || e.defId === 'titan') s.enemyHeavyV += v;
-            else if (e.defId === 'artillery' || e.defId === 'aa_truck') s.enemySoftV += v;
+            // olovli tank yengil guruhda (og'ir zirh unga qarshi), lazer/raketa tanki yumshoq guruhda (yengil to'da qarshi)
+            const id = e.defId;
+            if (id === 'scout' || id === 'light_tank' || id === 'hover' || id === 'flame_tank') s.enemyLightV += v;
+            else if (id === 'heavy_tank' || id === 'titan' || id === 'mammoth') s.enemyHeavyV += v;
+            else if (id === 'artillery' || id === 'aa_truck' || id === 'laser_tank' || id === 'missile_tank') s.enemySoftV += v;
           }
         }
       }
@@ -389,6 +455,7 @@ export class AiController {
 
     // HQ: quruvchi yetishmasa — ishlab chiqarish
     const free = this.freeNodes(w, s);
+    this.freeNodeCount = free.length;
     let want = free.length >= 4 ? this.p.buildersMax : this.p.builders;
     if (free.length === 0) want = Math.min(want, 2);
     const have = this.count(s, 'builder');
@@ -565,6 +632,16 @@ export class AiController {
     if (p.labFromTick > 0 && t >= p.labFromTick && s.labs.length === 0 && w.incomeOf(this.team) >= 32 && w.isUnlocked('lab', this.team)) {
       return 'lab';
     }
+    // kredit zavodi: bo'sh resurs nuqtalari tugagach (yoki pul bekor tursa), zavod bor va pul yetarli
+    if (
+      s.mints.length < p.maxMints &&
+      land > 0 &&
+      t >= p.upgradeFromTick + 2 * MIN &&
+      (this.freeNodeCount === 0 || this.isRich(w)) &&
+      t - this.lastThreatTick >= MIN
+    ) {
+      return 'mint';
+    }
     // bekor turgan pul — ishlab chiqarishni kengaytirish
     if (this.isRich(w)) {
       if (land < p.maxLandFactories) return 'factory_land';
@@ -669,11 +746,11 @@ export class AiController {
     const qlen = lowMoney ? 1 : this.p.queueLen;
     for (const f of s.landF) {
       if (f.built < getDef(f.defId).buildTime || armyFull) continue;
-      for (let n = f.queue.length; n < qlen && cap > 0; n++) add(f, this.pickLand(w, s));
+      for (let n = f.queue.length; n < qlen && cap > 0; n++) add(f, this.pickLand(w, s, f));
     }
     for (const f of s.airF) {
       if (f.built < getDef(f.defId).buildTime) continue;
-      for (let n = f.queue.length; n < qlen && cap > 0; n++) add(f, this.pickAir(w, s));
+      for (let n = f.queue.length; n < qlen && cap > 0; n++) add(f, this.pickAir(w, s, f));
     }
     for (const f of s.labs) {
       if (f.built < getDef(f.defId).buildTime) continue;
@@ -684,15 +761,46 @@ export class AiController {
     this.upgrades(w, s, threatened);
   }
 
-  /** Ekstraktorlarni T2 ga yangilash: HQ'ga yaqinlari birinchi, xavfli joydagilar yo'q. */
+  /**
+   * Yangilanishlar (bir o'ylashda bittadan, maxUpgrading chegarasida). Ustuvorlik:
+   *   1) ekstraktor T1->T2 (HQ'ga yaqinlari birinchi, xavfli joydagilar yo'q);
+   *   2) kredit zavodi / turret / zenit T1->T2 (eski qoidalar);
+   *   3) zavod/aerodrom T1->T2 (o'rta o'yin, tinch);
+   *   4) HQ -> hq_t2 (o'rta o'yin, tinch, iqtisod yaxshi) -> hq_t3 (kech, lab bilan);
+   *   5) ekstraktor T2->T3 (lab bilan), zavod/aerodrom T2->T3 (lab bilan, kech);
+   *   6) kredit zavodi / turret / zenit T2->T3 (lab bilan; turret/zenit faqat pul bekor tursa yoki takroriy hujumda);
+   *   7) ta'mirlash maskani (past ustuvorlik).
+   * Easy (defenseUpgrades = false) faqat ekstraktor T2 qiladi.
+   */
   private upgrades(w: WorldView, s: Snap, threatened: boolean): void {
     const p = this.p;
     if (p.upgradeFromTick === 0 || w.tick < p.upgradeFromTick || !s.hq) return;
-    if (s.upgrading >= p.maxUpgrading || s.upgradable.length === 0) return;
-    if (s.credits < p.upgradeMinCredits || (threatened && s.credits < p.upgradeMinCredits * 2)) return;
+    if (s.upgrading >= p.maxUpgrading) return;
+    const extMoney = s.credits >= p.upgradeMinCredits && !(threatened && s.credits < p.upgradeMinCredits * 2);
+    if (extMoney && this.upgradeExtractor(w, s, 2)) return;
+    if (!p.defenseUpgrades) return;
+    if (this.otherUpgrades(w, s, threatened, 2)) return;
+    if (this.upgradeFactory(w, s, threatened, 2)) return;
+    if (this.upgradeHq(w, s)) return;
+    if (extMoney && this.upgradeExtractor(w, s, 3)) return;
+    if (this.upgradeFactory(w, s, threatened, 3)) return;
+    if (this.otherUpgrades(w, s, threatened, 3)) return;
+    this.upgradeBay(w, s, threatened);
+  }
+
+  private push(e: Entity, defId: string): void {
+    this.cmds.push({ type: 'produce', factoryIds: [e.id], defId, count: 1 });
+  }
+
+  /** Berilgan darajaga (2 yoki 3) yangilanadigan eng yaqin xavfsiz ekstraktor. */
+  private upgradeExtractor(w: WorldView, s: Snap, tier: number): boolean {
+    const hq = s.hq!;
     let best: Entity | null = null;
+    let bestUp = '';
     let bestD = Infinity;
     for (const e of s.upgradable) {
+      const up = nextUpgrade(e.defId)!;
+      if (tierOf(up) !== tier || !w.isUnlocked(up, this.team)) continue;
       let danger = false;
       for (const t of s.enemyThreats) {
         if (d2(e.x, e.y, t.x, t.y) < 10 * TILE * 10 * TILE) {
@@ -701,38 +809,161 @@ export class AiController {
         }
       }
       if (danger) continue;
-      const dd = d2(e.x, e.y, s.hq.x, s.hq.y);
+      const dd = d2(e.x, e.y, hq.x, hq.y);
       if (dd < bestD) {
         bestD = dd;
         best = e;
+        bestUp = up;
       }
     }
-    if (best) this.cmds.push({ type: 'produce', factoryIds: [best.id], defId: 'extractor_t2', count: 1 });
+    if (!best) return false;
+    this.push(best, bestUp);
+    return true;
+  }
+
+  /** Oxirgi 6 daqiqada kamida 2 marta bazaga hujum bo'lganmi. */
+  private repeatedAttack(w: WorldView): boolean {
+    let n = 0;
+    for (const t of this.threatEpisodes) if (w.tick - t < 6 * MIN) n++;
+    return n >= 2;
+  }
+
+  /**
+   * Kredit zavodi / turret / zenit yangilanishi berilgan darajaga. Id tartibida birinchi mosi (deterministik).
+   * Narx qurilish davomida bosqichma-bosqich to'lanadi — boshlash uchun ozgina zaxira yetarli.
+   */
+  private otherUpgrades(w: WorldView, s: Snap, threatened: boolean, tier: number): boolean {
+    const rich = this.isRich(w);
+    const recent = w.tick - this.lastThreatTick < 3 * MIN;
+    const repeated = tier === 3 && this.repeatedAttack(w);
+    for (const e of s.upgradableOther) {
+      const up = nextUpgrade(e.defId)!;
+      if (tierOf(up) !== tier) continue;
+      const fam = familyOf(e.defId);
+      if (fam !== 'mint' && fam !== 'turret' && fam !== 'aa_turret') continue;
+      if (!w.isUnlocked(up, this.team)) continue;
+      if (fam === 'mint') {
+        if (threatened) continue;
+        if (tier === 3 && !rich && s.credits < 400) continue;
+      } else if (fam === 'aa_turret') {
+        if (tier === 2 && !rich && (s.enemyAir < 3 || s.credits < 150)) continue;
+        if (tier === 3 && !rich && (!repeated || s.enemyAir < 3 || s.credits < 400)) continue;
+      } else {
+        // turret: pul bekor tursa yoki bazaga yaqinda (T3: takroriy) hujum bo'lgan bo'lsa
+        if (tier === 2 && !rich && (!recent || s.credits < 300)) continue;
+        if (tier === 3 && !rich && (!repeated || s.credits < 500)) continue;
+      }
+      this.push(e, up);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * HQ yangilanishi: hq_t2 o'rta o'yinda (tinch, daromad >= 40, quruvchilar yetarli),
+   * hq_t3 kech (lab, daromad >= 60). Navbatdagi quruvchilar saqlanadi — yangilanish ularning ortidan turadi.
+   */
+  private upgradeHq(w: WorldView, s: Snap): boolean {
+    const hq = s.hq!;
+    if (hq.built < getDef(hq.defId).buildTime || hasUpgradeQueued(hq)) return false;
+    const up = nextUpgrade(hq.defId);
+    if (!up || !w.isUnlocked(up, this.team)) return false;
+    const p = this.p;
+    const t = w.tick;
+    const tier = tierOf(up);
+    if (t < p.upgradeFromTick + (tier === 2 ? 4 : 10) * MIN) return false;
+    if (t - this.lastThreatTick < 2 * MIN) return false;
+    if (hq.hp * 10 < getDef(hq.defId).hp * 7) return false;
+    if (this.count(s, 'builder') < p.builders) return false;
+    const inc = w.incomeOf(this.team);
+    const rich = this.isRich(w);
+    if (tier === 2 && (inc < 40 || (!rich && s.credits < 400))) return false;
+    if (tier === 3 && (inc < 60 || (!rich && s.credits < 600))) return false;
+    this.push(hq, up);
+    return true;
+  }
+
+  /**
+   * Zavod yangilanishi (quruqlik birinchi, keyin aerodrom; id tartibida). Navbatdagi birliklar saqlanadi.
+   * T2: tinch, daromad >= 35; T3 (lab): kechroq, ko'proq zaxira.
+   */
+  private upgradeFactory(w: WorldView, s: Snap, threatened: boolean, tier: number): boolean {
+    if (threatened) return false;
+    const p = this.p;
+    const t = w.tick;
+    if (t < p.upgradeFromTick + (tier === 2 ? 3 : 8) * MIN) return false;
+    const inc = w.incomeOf(this.team);
+    const rich = this.isRich(w);
+    for (const fam of ['factory_land', 'factory_air']) {
+      const air = fam === 'factory_air';
+      const need = tier === 2 ? (air ? 500 : 400) : air ? 800 : 600;
+      if (!rich && (s.credits < need || inc < (tier === 2 ? 35 : 50))) continue;
+      for (const e of s.upgradableOther) {
+        if (familyOf(e.defId) !== fam) continue;
+        const up = nextUpgrade(e.defId)!;
+        if (tierOf(up) !== tier || !w.isUnlocked(up, this.team)) continue;
+        this.push(e, up);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Ta'mirlash maskani: eng past ustuvorlik — faqat tinch paytda va pul ko'p bo'lsa. */
+  private upgradeBay(w: WorldView, s: Snap, threatened: boolean): boolean {
+    if (threatened || (!this.isRich(w) && s.credits < 1000)) return false;
+    for (const e of s.upgradableOther) {
+      if (familyOf(e.defId) !== 'repair_bay') continue;
+      const up = nextUpgrade(e.defId)!;
+      if (!w.isUnlocked(up, this.team)) continue;
+      this.push(e, up);
+      return true;
+    }
+    return false;
   }
 
   private armyCount(s: Snap): number {
     let n = 0;
-    for (const id of ['light_tank', 'heavy_tank', 'artillery', 'aa_truck', 'gunship', 'bomber', 'interceptor', 'titan']) n += this.count(s, id);
+    for (const id of ARMY_IDS) n += this.count(s, id);
     return n;
   }
 
   /** Havo hujumiga qarshi kuch yetarlimi: AA qiymati dushman havo qiymatining ~60-80% bo'lsin. */
   private needAa(s: Snap): boolean {
     if (s.enemyAir === 0) return false;
-    const aaV = this.count(s, 'aa_truck') * getDef('aa_truck').cost + this.count(s, 'interceptor') * getDef('interceptor').cost + s.aaTurrets.length * 160;
+    const aaV =
+      this.count(s, 'aa_truck') * getDef('aa_truck').cost +
+      this.count(s, 'interceptor') * getDef('interceptor').cost +
+      idiv(this.count(s, 'missile_tank') * getDef('missile_tank').cost, 2) +
+      idiv(this.count(s, 'laser_tank') * getDef('laser_tank').cost, 3) +
+      s.aaTurrets.length * 160;
     const pct = this.level === 'easy' ? 100 : this.level === 'normal' ? 80 : 60;
     return aaV * 100 < s.enemyAirV * pct;
   }
 
-  private pickLand(w: WorldView, s: Snap): string {
-    if (this.needAa(s)) return 'aa_truck';
+  /**
+   * Quruqlik birligi tanlovi. Yangilangan zavodda (T2/T3) qo'shimcha birliklar:
+   * olovli tank — yengil to'da/bazaga qarshi; lazer tank — og'irlarga (va havoga); raketa tanki — havo + artilleriya roli;
+   * mamont — kech og'ir. T1 zavodda tanlov eskicha (rng chaqiruvlari soni o'zgarmaydi).
+   */
+  private pickLand(w: WorldView, s: Snap, f: Entity): string {
+    const can = getDef(f.defId).builds;
+    const hasMissile = can.includes('missile_tank');
+    const hasLaser = can.includes('laser_tank');
+    if (this.needAa(s)) {
+      if (hasMissile && this.count(s, 'missile_tank') <= this.count(s, 'aa_truck')) return 'missile_tank';
+      if (hasLaser && this.count(s, 'laser_tank') * 2 <= this.count(s, 'aa_truck')) return 'laser_tank';
+      return 'aa_truck';
+    }
     const total = this.armyCount(s);
     if (
       this.p.useArtillery &&
       w.isUnlocked('artillery', this.team) &&
       (s.enemyDefense >= 2 || s.enemyBuildings.length >= 10 || s.enemyHeavyV > 2500) &&
-      this.count(s, 'artillery') * 5 < total
+      (this.count(s, 'artillery') + this.count(s, 'missile_tank')) * 5 < total
     ) {
+      // raketa tanki: artilleriyaga sherik (o'zini havodan ham himoya qiladi); minimal masofa kichikroq
+      if (hasMissile && this.count(s, 'missile_tank') < this.count(s, 'artillery')) return 'missile_tank';
       return 'artillery';
     }
     if (total < 3) return 'light_tank';
@@ -744,13 +975,37 @@ export class AiController {
       const want = clampPct(idiv((s.enemyLightV * 85 + s.enemyHeavyV * 45 + s.enemySoftV * 10) * 1, g));
       pct += idiv((want - pct) * this.p.counterPct, 100);
     }
-    return this.rng.int(100) < pct ? 'heavy_tank' : 'light_tank';
+    const heavy = this.rng.int(100) < pct;
+    if (heavy) {
+      // mamont: kech og'ir zarba; lazer: dushman og'irlariga qarshi (zirhni teshadi)
+      if (can.includes('mammoth') && this.count(s, 'mammoth') * 3 < this.count(s, 'heavy_tank') + this.count(s, 'laser_tank') + 2) {
+        return 'mammoth';
+      }
+      if (hasLaser) {
+        const heavyHeavy = s.enemyHeavyV * 3 > g;
+        if (this.count(s, 'laser_tank') * (heavyHeavy ? 1 : 2) <= this.count(s, 'heavy_tank')) return 'laser_tank';
+      }
+      return 'heavy_tank';
+    }
+    // olovli tank: yengil to'da yoki ko'p bino (baza yorish) bo'lsa
+    if (can.includes('flame_tank') && (s.enemyLightV * 3 > g || s.enemyBuildings.length >= 8)) {
+      if (this.count(s, 'flame_tank') <= this.count(s, 'light_tank')) return 'flame_tank';
+    }
+    return 'light_tank';
   }
 
-  private pickAir(_w: WorldView, s: Snap): string {
+  private pickAir(_w: WorldView, s: Snap, f: Entity): string {
     if (this.needAa(s)) return 'interceptor';
-    const airN = this.count(s, 'gunship') + this.count(s, 'bomber');
-    if (this.p.useBombers && s.enemyBuildings.length >= 6 && this.count(s, 'bomber') * 3 < airN + 1) return 'bomber';
+    const can = getDef(f.defId).builds;
+    const airN = this.count(s, 'gunship') + this.count(s, 'bomber') + this.count(s, 'heavy_gunship') + this.count(s, 'heavy_bomber');
+    const bombers = this.count(s, 'bomber') + this.count(s, 'heavy_bomber');
+    if (this.p.useBombers && s.enemyBuildings.length >= 6 && bombers * 3 < airN + 1) {
+      if (can.includes('heavy_bomber') && s.enemyBuildings.length >= 8 && this.count(s, 'heavy_bomber') <= this.count(s, 'bomber')) {
+        return 'heavy_bomber';
+      }
+      return 'bomber';
+    }
+    if (can.includes('heavy_gunship') && this.count(s, 'heavy_gunship') <= this.count(s, 'gunship')) return 'heavy_gunship';
     return 'gunship';
   }
 
@@ -783,6 +1038,11 @@ export class AiController {
     // --- himoya: bazaga yaqin dushmanlar
     const threat = this.findThreat(s);
     if (threat.value > 0) {
+      // yangi hujum epizodi: oldingisidan keyin kamida 1 daqiqa tinchlik bo'lgan
+      if (w.tick - this.lastThreatTick >= MIN) {
+        this.threatEpisodes.push(w.tick);
+        if (this.threatEpisodes.length > 4) this.threatEpisodes.shift();
+      }
       this.lastThreatTick = w.tick;
       if (wave.length && threat.value * 2 > homeV) {
         // to'lqinni qaytaramiz
@@ -851,7 +1111,7 @@ export class AiController {
       const R = 11 * TILE;
       for (const t of s.enemyThreats) {
         if (d2(cx, cy, t.x, t.y) >= R * R) continue;
-        local += getDef(t.defId).category === 'building' ? (t.defId === 'hq' ? 600 : getDef(t.defId).cost) : valueOf(t);
+        local += getDef(t.defId).category === 'building' ? (getDef(t.defId).isCommander ? HQ_GUN_VALUE : fullCost(t.defId)) : valueOf(t);
       }
       if (local * 100 > waveV * this.p.retreatRatio) {
         this.wave.clear();
@@ -919,7 +1179,7 @@ export class AiController {
       let hit = dh < R * R;
       if (!hit) {
         for (const b of s.buildings) {
-          if ((b.defId === 'extractor' || b.defId === 'extractor_t2') && !this.p.defendExtractors) continue;
+          if (familyOf(b.defId) === 'extractor' && !this.p.defendExtractors) continue;
           if (d2(e.x, e.y, b.x, b.y) < near * near) {
             hit = true;
             break;
@@ -945,9 +1205,10 @@ export class AiController {
       if (b.id === skipId) continue;
       let dd = isqrtSmall(d2(cx, cy, b.x, b.y));
       // erta: iqtisodga zarba (ekstraktorlar); kech (12+ daqiqa): o'yinni tugatish uchun HQ
-      if (b.defId === 'extractor' || b.defId === 'extractor_t2') dd -= late ? 2 * TILE : 10 * TILE;
-      else if (b.defId === 'hq') dd -= late ? 30 * TILE : 5 * TILE;
-      else if (b.defId === 'turret') dd += 4 * TILE;
+      const fam = familyOf(b.defId);
+      if (fam === 'extractor') dd -= late ? 2 * TILE : 10 * TILE;
+      else if (getDef(b.defId).isCommander) dd -= late ? 30 * TILE : 5 * TILE;
+      else if (fam === 'turret') dd += 4 * TILE;
       if (dd < bestScore) {
         bestScore = dd;
         best = b;

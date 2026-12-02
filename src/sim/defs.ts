@@ -3,7 +3,7 @@
 // Barcha qiymatlar butun sonlar: masofa milli-tile (1 tile = 1000), vaqt tik (1 tik = 50 ms, 20 tik = 1 s).
 
 export type MoveType = 'land' | 'hover' | 'air' | 'water' | 'none'; // 'none' = bino
-export type ProjectileKind = 'bullet' | 'shell' | 'missile' | 'laser' | 'flak';
+export type ProjectileKind = 'bullet' | 'shell' | 'missile' | 'laser' | 'flak' | 'flame';
 
 export interface WeaponDef {
   range: number; // milli-tile
@@ -61,6 +61,8 @@ export interface EntityDef {
   healRange: number;
   /** Davolash tezligi: birlik maxHp'ining foizi / sekund. */
   healRate: number;
+  /** Bir vaqtda davolanadigan birliklar soni. */
+  healTargets: number;
 }
 
 /** Zirh qancha bo'lmasin, zarbaning kamida shu foizi o'tadi. */
@@ -99,6 +101,7 @@ function def(d: DefInput): EntityDef {
     onResource: false,
     healRange: 0,
     healRate: 0,
+    healTargets: 4,
     isCommander: false,
     hotkey: '',
     ...d,
@@ -106,37 +109,84 @@ function def(d: DefInput): EntityDef {
 }
 
 // --------------------------------------------------------------------- binolar
-// Balans eslatmasi (dps = damage * 20 / cooldown):
-//   iqtisod: HQ 10/s, ekstraktor 8/s, ekstraktor T2 14/s. Bir zavod ~30-35 kredit/s sarflaydi.
+// Balans eslatmasi (dps = damage * 20 / cooldown; zarba = max(raw - zirh, 20% raw); binoga avval vsBuilding):
+//   iqtisod: HQ 10/s, ekstraktor 8/s (250, qoplash ~31 s), ekstraktor T2 14/s, kredit zavodi 12/s (900, ~75 s),
+//   kredit zavodi T2 24/s (+700). Bir zavod ~30-35 kredit/s sarflaydi. Nuqtalar har doim birinchi investitsiya.
 //   tosh-qaychi-qog'oz: yengil tank > artilleriya/zenit/razvedka; og'ir tank > yengil (zirh);
-//   artilleriya > og'ir/turret (uzoqdan, katta zarba); vertolyot > quruqlik; zenit/qiruvchi > havo;
-//   bombardimonchi > binolar (vsBuilding).
+//   artilleriya > og'ir/turret (13000 masofa > T2 turret 9000; T2 ni ~100 s da yolg'iz yiqitadi);
+//   vertolyot > quruqlik birliklari (binolarga vsBuilding 60 — bazani yolg'iz yiqita olmaydi);
+//   zenit/qiruvchi > havo; bombardimonchi > binolar (vsBuilding 400).
+//   himoya (mudofaa ustunligi): turret (350, 40 dps, hp 1300/zirh 6) 2 yengil tankni (340) yengadi,
+//   1 og'ir tankni ushlab turadi; T2 turret (+500) og'ir tankni bemalol yengadi.
+//   zenit (300, 52 dps flak, hp 1100/zirh 5) x2 + HQ (36 dps) 5 vertolyotni (1900) qaytaradi;
+//   vertolyot 24 zarba (binoga 14) — zirhli binolarga sekin; bazani yiqitish uchun bombardimonchi kerak.
 const BUILDINGS: EntityDef[] = [
   def({
     id: 'hq', name: 'Shtab', desc: "Bosh qarorgoh. Quruvchi chiqaradi, daromad beradi. Yo'qotilsa — mag'lubiyat.",
     category: 'building', hp: 4500, cost: 0, buildTime: 1, size: 3, income: 10, armor: 4, sight: 10000,
-    weapon: W({ range: 6500, damage: 16, cooldown: 18, projectile: 'bullet', targetsAir: true }),
-    builds: ['builder'], isCommander: true,
+    weapon: W({ range: 6500, damage: 25, cooldown: 14, projectile: 'bullet', targetsAir: true }),
+    builds: ['builder', 'hq_t2'], isCommander: true,
   }),
   def({
-    id: 'extractor', name: 'Ekstraktor', desc: "Resurs nuqtasi ustiga quriladi. Doimiy daromad. T2 ga yangilash mumkin.",
+    id: 'hq_t2', name: 'Shtab T2', desc: "Mustahkamlangan shtab: qalin zirh, kuchli qurol, ko'proq daromad. Yo'qotilsa — mag'lubiyat.",
+    category: 'building', hp: 7000, cost: 1200, buildTime: 450, size: 3, income: 18, armor: 7, sight: 11000, hotkey: 'u',
+    weapon: W({ range: 7500, damage: 30, cooldown: 10, projectile: 'shell', speed: 600, splash: 300, targetsAir: true }),
+    builds: ['builder', 'hq_t3'], isCommander: true, upgradeFrom: 'hq', requires: 'factory_land',
+  }),
+  def({
+    id: 'hq_t3', name: "Qo'mondonlik qal'asi", desc: "Eng yuqori darajadagi shtab: qal'a zirhi, og'ir to'plar, katta daromad. Yo'qotilsa — mag'lubiyat.",
+    category: 'building', hp: 10000, cost: 2200, buildTime: 600, size: 3, income: 28, armor: 10, sight: 12000, hotkey: 'u',
+    weapon: W({ range: 8500, damage: 50, cooldown: 10, projectile: 'shell', speed: 650, splash: 450, targetsAir: true }),
+    builds: ['builder'], isCommander: true, upgradeFrom: 'hq_t2', requires: 'lab',
+  }),
+  def({
+    id: 'extractor', name: 'Ekstraktor', desc: "Resurs nuqtasi ustiga quriladi. Doimiy daromad. T2 va T3 ga yangilash mumkin.",
     category: 'building', hp: 700, cost: 250, buildTime: 160, size: 1, income: 8, armor: 2, onResource: true, hotkey: 'e',
     builds: ['extractor_t2'],
   }),
   def({
     id: 'extractor_t2', name: 'Ekstraktor T2', desc: "Yangilangan ekstraktor: ko'proq daromad, qalinroq zirh.",
     category: 'building', hp: 1100, cost: 450, buildTime: 300, size: 1, income: 14, armor: 4, onResource: true, hotkey: 'u',
-    upgradeFrom: 'extractor',
+    upgradeFrom: 'extractor', builds: ['extractor_t3'],
+  }),
+  def({
+    id: 'extractor_t3', name: 'Ekstraktor T3', desc: "Eng yuqori darajadagi ekstraktor: maksimal daromad, mustahkam korpus. Tajriba markazi kerak.",
+    category: 'building', hp: 1600, cost: 650, buildTime: 380, size: 1, income: 20, armor: 6, onResource: true, hotkey: 'u',
+    upgradeFrom: 'extractor_t2', requires: 'lab',
   }),
   def({
     id: 'factory_land', name: 'Quruqlik zavodi', desc: 'Tank va mashinalar ishlab chiqaradi.',
     category: 'building', hp: 1800, cost: 400, buildTime: 260, size: 3, armor: 3, hotkey: 'f',
-    builds: ['builder', 'scout', 'light_tank', 'heavy_tank', 'artillery', 'aa_truck', 'hover'],
+    builds: ['builder', 'scout', 'light_tank', 'heavy_tank', 'artillery', 'aa_truck', 'hover', 'factory_land_t2'],
+  }),
+  def({
+    id: 'factory_land_t2', name: 'Quruqlik zavodi T2', desc: "Yangilangan zavod: olovli va lazer tanklar ochiladi. Oldingi texnika ham chiqariladi.",
+    category: 'building', hp: 2600, cost: 800, buildTime: 380, size: 3, armor: 5, hotkey: 'u',
+    builds: ['builder', 'scout', 'light_tank', 'heavy_tank', 'artillery', 'aa_truck', 'hover', 'flame_tank', 'laser_tank', 'factory_land_t3'],
+    upgradeFrom: 'factory_land',
+  }),
+  def({
+    id: 'factory_land_t3', name: 'Quruqlik zavodi T3', desc: "Eng yuqori darajadagi zavod: raketa tanki va Mamont ochiladi. Tajriba markazi kerak.",
+    category: 'building', hp: 3600, cost: 1400, buildTime: 480, size: 3, armor: 7, hotkey: 'u',
+    builds: ['builder', 'scout', 'light_tank', 'heavy_tank', 'artillery', 'aa_truck', 'hover', 'flame_tank', 'laser_tank', 'missile_tank', 'mammoth'],
+    upgradeFrom: 'factory_land_t2', requires: 'lab',
   }),
   def({
     id: 'factory_air', name: 'Aerodrom', desc: 'Vertolyot va samolyotlar.',
     category: 'building', hp: 1500, cost: 700, buildTime: 340, size: 3, armor: 3, hotkey: 'a',
-    builds: ['gunship', 'bomber', 'interceptor'], requires: 'factory_land',
+    builds: ['gunship', 'bomber', 'interceptor', 'factory_air_t2'], requires: 'factory_land',
+  }),
+  def({
+    id: 'factory_air_t2', name: 'Aerodrom T2', desc: "Yangilangan aerodrom: og'ir vertolyot ochiladi.",
+    category: 'building', hp: 2300, cost: 900, buildTime: 400, size: 3, armor: 5, hotkey: 'u',
+    builds: ['gunship', 'bomber', 'interceptor', 'heavy_gunship', 'factory_air_t3'],
+    upgradeFrom: 'factory_air',
+  }),
+  def({
+    id: 'factory_air_t3', name: 'Aerodrom T3', desc: "Eng yuqori darajadagi aerodrom: strategik bombardimonchi ochiladi. Tajriba markazi kerak.",
+    category: 'building', hp: 3200, cost: 1500, buildTime: 500, size: 3, armor: 7, hotkey: 'u',
+    builds: ['gunship', 'bomber', 'interceptor', 'heavy_gunship', 'heavy_bomber'],
+    upgradeFrom: 'factory_air_t2', requires: 'lab',
   }),
   def({
     id: 'lab', name: 'Tajriba markazi', desc: "Og'ir texnika uchun texnologiya. Titan qurishga ruxsat beradi.",
@@ -146,17 +196,68 @@ const BUILDINGS: EntityDef[] = [
   def({
     id: 'repair_bay', name: "Ta'mirlash maskani", desc: "Atrofdagi o'z birliklarini ta'mirlaydi (bepul, bir vaqtda 4 tagacha).",
     category: 'building', hp: 1000, cost: 350, buildTime: 180, size: 2, armor: 3, hotkey: 'r',
-    healRange: 4000, healRate: 3, requires: 'factory_land',
+    healRange: 4000, healRate: 3, requires: 'factory_land', builds: ['repair_bay_t2'],
   }),
   def({
-    id: 'turret', name: 'Turret', desc: 'Quruqlikdagi nishonlarga qarshi himoya. Artilleriya undan uzoqroq otadi.',
-    category: 'building', hp: 850, cost: 350, buildTime: 170, size: 1, armor: 4, hotkey: 't',
-    weapon: W({ range: 6500, damage: 30, cooldown: 22, projectile: 'shell', speed: 450 }),
+    id: 'repair_bay_t2', name: "Ta'mirlash maskani T2", desc: "Kattaroq radius, tezroq ta'mirlash, bir vaqtda 6 tagacha birlik.",
+    category: 'building', hp: 1600, cost: 400, buildTime: 240, size: 2, armor: 5, hotkey: 'u',
+    healRange: 5500, healRate: 5, healTargets: 6, upgradeFrom: 'repair_bay', requires: 'factory_land', builds: ['repair_bay_t3'],
   }),
   def({
-    id: 'aa_turret', name: 'Zenit turreti', desc: 'Havodagi nishonlarga qarshi.',
-    category: 'building', hp: 700, cost: 300, buildTime: 150, size: 1, armor: 3, hotkey: 'z',
-    weapon: W({ range: 9000, damage: 22, cooldown: 10, projectile: 'flak', speed: 650, splash: 600, targetsGround: false, targetsAir: true }),
+    id: 'repair_bay_t3', name: "Ta'mirlash maskani T3", desc: "Eng katta radius va tezlik, bir vaqtda 10 tagacha birlik. Tajriba markazi kerak.",
+    category: 'building', hp: 2400, cost: 650, buildTime: 320, size: 2, armor: 7, hotkey: 'u',
+    healRange: 7000, healRate: 8, healTargets: 10, upgradeFrom: 'repair_bay_t2', requires: 'lab',
+  }),
+  def({
+    id: 'turret', name: 'Turret', desc: "Quruqlikdagi nishonlarga qarshi himoya. Artilleriya undan uzoqroq otadi. Og'ir turretga yangilash mumkin.",
+    category: 'building', hp: 1300, cost: 350, buildTime: 170, size: 1, armor: 6, hotkey: 't',
+    weapon: W({ range: 7000, damage: 40, cooldown: 20, projectile: 'shell', speed: 500 }),
+    builds: ['turret_t2'],
+  }),
+  def({
+    id: 'turret_t2', name: "Og'ir turret", desc: "Yangilangan turret: qalin zirh, uzoqroq masofa, portlovchi snaryad. Og'ir tanklarni yengadi; artilleriya baribir uzoqroq otadi.",
+    category: 'building', hp: 2600, cost: 500, buildTime: 260, size: 1, armor: 10, hotkey: 'u',
+    weapon: W({ range: 9000, damage: 80, cooldown: 28, projectile: 'shell', speed: 550, splash: 600 }),
+    upgradeFrom: 'turret', requires: 'factory_land', builds: ['turret_t3'],
+  }),
+  def({
+    id: 'turret_t3', name: "Qal'a turreti", desc: "Eng kuchli yer mudofaasi: juda qalin zirh, og'ir portlovchi snaryad. Artilleriya baribir uzoqroq otadi. Tajriba markazi kerak.",
+    category: 'building', hp: 3800, cost: 700, buildTime: 340, size: 1, armor: 13, hotkey: 'u',
+    weapon: W({ range: 10000, damage: 130, cooldown: 30, projectile: 'shell', speed: 600, splash: 800 }),
+    upgradeFrom: 'turret_t2', requires: 'lab',
+  }),
+  def({
+    id: 'aa_turret', name: 'Zenit turreti', desc: "Havodagi nishonlarga qarshi. Og'ir zenitga yangilash mumkin.",
+    category: 'building', hp: 1100, cost: 300, buildTime: 150, size: 1, armor: 5, hotkey: 'z',
+    weapon: W({ range: 9500, damage: 26, cooldown: 10, projectile: 'flak', speed: 700, splash: 500, targetsGround: false, targetsAir: true }),
+    builds: ['aa_turret_t2'],
+  }),
+  def({
+    id: 'aa_turret_t2', name: "Og'ir zenit", desc: "Yangilangan zenit: katta masofa, kuchli flak. Havo hujumlarini to'xtatadi.",
+    category: 'building', hp: 2000, cost: 450, buildTime: 240, size: 1, armor: 8, hotkey: 'u',
+    weapon: W({ range: 11000, damage: 44, cooldown: 10, projectile: 'flak', speed: 800, splash: 700, targetsGround: false, targetsAir: true }),
+    upgradeFrom: 'aa_turret', requires: 'factory_land', builds: ['aa_turret_t3'],
+  }),
+  def({
+    id: 'aa_turret_t3', name: 'Zenit qalqoni', desc: "Eng kuchli havo mudofaasi: juda uzoq masofa, kuchli flak. Tajriba markazi kerak.",
+    category: 'building', hp: 2800, cost: 650, buildTime: 320, size: 1, armor: 10, hotkey: 'u',
+    weapon: W({ range: 12500, damage: 60, cooldown: 9, projectile: 'flak', speed: 900, splash: 900, targetsGround: false, targetsAir: true }),
+    upgradeFrom: 'aa_turret_t2', requires: 'lab',
+  }),
+  def({
+    id: 'mint', name: 'Kredit zavodi', desc: "Faqat pul ishlab chiqaradi. Istalgan joyga quriladi; qimmat, lekin resurs nuqtasi kerak emas.",
+    category: 'building', hp: 1600, cost: 900, buildTime: 400, size: 2, income: 12, armor: 4, hotkey: 'm',
+    builds: ['mint_t2'], requires: 'factory_land',
+  }),
+  def({
+    id: 'mint_t2', name: 'Kredit zavodi T2', desc: "Yangilangan kredit zavodi: ikki barobar daromad.",
+    category: 'building', hp: 2200, cost: 700, buildTime: 450, size: 2, income: 24, armor: 5, hotkey: 'u',
+    upgradeFrom: 'mint', requires: 'factory_land', builds: ['mint_t3'],
+  }),
+  def({
+    id: 'mint_t3', name: 'Kredit zavodi T3', desc: "Eng yuqori darajadagi kredit zavodi: katta daromad. Tajriba markazi kerak.",
+    category: 'building', hp: 3000, cost: 1100, buildTime: 520, size: 2, income: 38, armor: 6, hotkey: 'u',
+    upgradeFrom: 'mint_t2', requires: 'lab',
   }),
   def({
     id: 'wall', name: 'Devor', desc: "Arzon to'siq.",
@@ -169,7 +270,7 @@ const UNITS: EntityDef[] = [
   def({
     id: 'builder', name: 'Quruvchi', desc: "Binolar quradi va ta'mirlaydi.",
     category: 'unit', hp: 300, cost: 150, buildTime: 120, speed: 80, radius: 380, hotkey: 'b',
-    buildPower: 1, builds: ['extractor', 'factory_land', 'factory_air', 'lab', 'repair_bay', 'turret', 'aa_turret', 'wall'],
+    buildPower: 1, builds: ['extractor', 'factory_land', 'factory_air', 'lab', 'repair_bay', 'mint', 'turret', 'aa_turret', 'wall'],
   }),
   def({
     id: 'scout', name: 'Razvedka', desc: "Tez va arzon: ekstraktor va quruvchilarni ta'qib qiladi. Zirhga ojiz.",
@@ -194,7 +295,7 @@ const UNITS: EntityDef[] = [
   def({
     id: 'aa_truck', name: 'Zenit mashinasi', desc: 'Havo nishonlariga qarshi.',
     category: 'unit', hp: 260, cost: 200, buildTime: 100, speed: 85, radius: 330, armor: 1, hotkey: 't',
-    weapon: W({ range: 8500, damage: 20, cooldown: 9, projectile: 'missile', speed: 600, targetsGround: false, targetsAir: true }),
+    weapon: W({ range: 8500, damage: 22, cooldown: 9, projectile: 'missile', speed: 600, targetsGround: false, targetsAir: true }),
   }),
   def({
     id: 'hover', name: 'Hovercraft', desc: "Suv va quruqlikda yuradi.",
@@ -202,9 +303,9 @@ const UNITS: EntityDef[] = [
     weapon: W({ range: 5000, damage: 12, cooldown: 9 }),
   }),
   def({
-    id: 'gunship', name: 'Vertolyot', desc: 'Quruqlikdagi nishonlarga hujum qiladi.',
+    id: 'gunship', name: 'Vertolyot', desc: "Quruqlikdagi birliklarga hujum qiladi. Binolarga kuchsiz (bazaga bombardimonchi kerak).",
     category: 'unit', hp: 340, cost: 380, buildTime: 170, speed: 110, radius: 380, armor: 2, move: 'air', hotkey: 'g',
-    weapon: W({ range: 5000, damage: 16, cooldown: 8, projectile: 'missile', speed: 550 }),
+    weapon: W({ range: 5000, damage: 24, cooldown: 12, projectile: 'missile', speed: 550, vsBuilding: 60 }),
   }),
   def({
     id: 'bomber', name: 'Bombardimonchi', desc: 'Binolarga katta zarar (x4). Birliklarga kuchsiz, himoyasiz.',
@@ -215,6 +316,37 @@ const UNITS: EntityDef[] = [
     id: 'interceptor', name: 'Qiruvchi', desc: 'Faqat havodagi nishonlarga. Juda tez.',
     category: 'unit', hp: 240, cost: 300, buildTime: 130, speed: 190, radius: 330, move: 'air', hotkey: 'i',
     weapon: W({ range: 6000, damage: 24, cooldown: 10, projectile: 'missile', speed: 750, targetsGround: false, targetsAir: true }),
+  }),
+  // ---- T2/T3 zavod birliklari
+  def({
+    id: 'flame_tank', name: 'Olovli tank', desc: "Yaqin masofada olov purkaydi: yengil texnika va binolarni yoqib yuboradi. Og'ir zirhga ojiz, uzoqdan otuvchilarga zaif.",
+    category: 'unit', hp: 620, cost: 300, buildTime: 140, speed: 82, radius: 360, armor: 3, hotkey: 'f',
+    weapon: W({ range: 2800, damage: 11, cooldown: 3, projectile: 'flame', speed: 320, splash: 550, vsBuilding: 150 }),
+  }),
+  def({
+    id: 'laser_tank', name: 'Lazer tank', desc: "Uzoqdan bir zumda uriladigan lazer: kuchli zarba zirhni teshadi, havodagi nishonlarga ham otadi.",
+    category: 'unit', hp: 520, cost: 420, buildTime: 170, speed: 88, radius: 360, armor: 3, hotkey: 'l',
+    weapon: W({ range: 7000, damage: 72, cooldown: 24, projectile: 'laser', targetsAir: true }),
+  }),
+  def({
+    id: 'missile_tank', name: 'Raketa tanki', desc: "Uzoq masofali raketalar: yer va havo nishonlariga. Yaqin jangda zaif.",
+    category: 'unit', hp: 640, cost: 560, buildTime: 220, speed: 70, radius: 400, armor: 3, hotkey: 'm', sight: 10000,
+    weapon: W({ range: 10500, minRange: 2000, damage: 72, cooldown: 40, projectile: 'missile', speed: 520, splash: 500, targetsAir: true }),
+  }),
+  def({
+    id: 'mammoth', name: 'Mamont', desc: "Eng og'ir tank: qo'sh to'p, juda qalin zirh. Sekin va qimmat.",
+    category: 'unit', hp: 2300, cost: 950, buildTime: 360, speed: 48, radius: 560, armor: 9, hotkey: 'x',
+    weapon: W({ range: 6500, damage: 95, cooldown: 24, projectile: 'shell', speed: 500, splash: 450 }),
+  }),
+  def({
+    id: 'heavy_gunship', name: "Og'ir vertolyot", desc: "Qalin zirhli hujum vertolyoti: yer nishonlarini raketalar bilan yo'q qiladi.",
+    category: 'unit', hp: 820, cost: 650, buildTime: 260, speed: 95, radius: 440, armor: 4, move: 'air', hotkey: 'h',
+    weapon: W({ range: 6000, damage: 42, cooldown: 14, projectile: 'missile', speed: 600, splash: 300, vsBuilding: 60 }),
+  }),
+  def({
+    id: 'heavy_bomber', name: 'Strategik bombardimonchi', desc: "Bazalarni vayron qiladi: juda katta bomba yuki. Birliklarga kuchsiz, qiruvchilardan himoya kerak.",
+    category: 'unit', hp: 1300, cost: 1100, buildTime: 400, speed: 105, radius: 520, armor: 6, move: 'air', hotkey: 'n',
+    weapon: W({ range: 2200, damage: 140, cooldown: 90, projectile: 'shell', speed: 320, splash: 1800, vsBuilding: 400 }),
   }),
   def({
     id: 'titan', name: 'Titan', desc: "Eksperimental yuruvchi. Juda qimmat, juda kuchli.",

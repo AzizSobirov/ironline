@@ -43,7 +43,6 @@
   margin-right: 5px;
   padding: 0 3px;
   border: 1px solid var(--line-2);
-  border-radius: 2px;
   font: 600 9px/13px var(--mono);
   letter-spacing: 0.04em;
   color: var(--muted);
@@ -54,10 +53,12 @@
 
 /* ochiq holat: panel foni, barcha qatorlar ko'rinadi, kiritish maydoni */
 .chat.open .chat-log {
-  padding: 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: rgba(13, 17, 22, 0.72);
+  padding: 8px;
+  border: 1px solid var(--line-2);
+  background: rgba(14, 19, 25, 0.74);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+  backdrop-filter: blur(12px) saturate(1.2);
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
   pointer-events: auto;
 }
 .chat.open .chat-line { background: transparent; padding: 1px 2px; }
@@ -68,8 +69,8 @@
   height: 32px;
   padding: 0 9px;
   border: 1px solid var(--accent);
-  border-radius: var(--r);
-  background: var(--panel-solid);
+  background: rgba(14, 19, 25, 0.9);
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
   color: var(--text);
   font: 13px var(--sans);
   user-select: text;

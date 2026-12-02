@@ -25,8 +25,8 @@ function play(seed: number, a: AiLevel, b: AiLevel, maxTicks = MAX_TICKS): Resul
       const army = [0, 0];
       for (const e of w.entities) {
         if (e.team < 0 || e.team > 1) continue;
-        if ((e.defId === 'extractor' || e.defId === 'extractor_t2') && w.isComplete(e)) ext[e.team]++;
-        else if ((e.defId === 'factory_land' || e.defId === 'factory_air') && w.isComplete(e)) fac[e.team]++;
+        if (e.defId.startsWith('extractor') && w.isComplete(e)) ext[e.team]++;
+        else if (e.defId.startsWith('factory_') && w.isComplete(e)) fac[e.team]++;
         else if (!w.isBuilding(e) && e.defId !== 'builder') army[e.team]++;
       }
       for (const t of [0, 1]) {
@@ -100,7 +100,34 @@ describe('AI vs AI', () => {
     const w = World.create({ seed: 9, players: [{ team: 0, ai: 'normal' }, { team: 1, ai: 'hard' }], startCredits: 2000 });
     while (w.tick < 9000 && w.winner < 0) w.step([]);
     expect(w.entities.some((e) => e.team === 1 && e.defId === 'extractor_t2')).toBe(true);
-    expect(w.entities.some((e) => e.team === 1 && e.defId === 'repair_bay')).toBe(true);
+    expect(w.entities.some((e) => e.team === 1 && e.defId.startsWith('repair_bay'))).toBe(true);
+  }, 120000);
+
+  it('AI uzoq o\'yinda kredit zavodi quradi va binolarni (kredit zavodi / turret / zenit) yangilaydi', () => {
+    const w = World.create({ seed: 9, players: [{ team: 0, ai: 'normal' }, { team: 1, ai: 'hard' }], startCredits: 2000 });
+    const built = new Set<string>();
+    while (w.tick < 14000 && w.winner < 0) {
+      for (const e of w.step([])) if (e.type === 'built' && e.team === 1) built.add(e.defId);
+    }
+    expect(built.has('mint')).toBe(true);
+    expect(built.has('mint_t2') || built.has('turret_t2') || built.has('aa_turret_t2')).toBe(true);
+  }, 120000);
+
+  it("hard vs hard uzoq o'yin tugaydi; AI HQ / zavod yangilaydi (T2+), yangi birliklarni ishlatadi", () => {
+    const w = World.create({ seed: 2, players: [{ team: 0, ai: 'hard' }, { team: 1, ai: 'hard' }], startCredits: 2000 });
+    const ups = new Set<string>();
+    const produced = new Set<string>();
+    while (w.winner < 0 && w.tick < 30000) {
+      for (const e of w.step([])) {
+        if (e.type === 'built') ups.add(e.defId);
+        else if (e.type === 'produced') produced.add(e.defId);
+      }
+    }
+    expect(w.winner).toBeGreaterThanOrEqual(0);
+    const t3OrHq = [...ups].filter((id) => id.endsWith('_t3') || id.startsWith('hq_'));
+    expect(t3OrHq.length).toBeGreaterThanOrEqual(1);
+    expect(ups.has('factory_land_t2')).toBe(true);
+    expect(produced.has('flame_tank') || produced.has('laser_tank')).toBe(true);
   }, 120000);
 
   it("hard easy'ni yengadi", () => {

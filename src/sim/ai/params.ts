@@ -57,6 +57,10 @@ export interface AiParams {
   upgradeFromTick: number;
   maxUpgrading: number;
   upgradeMinCredits: number;
+  /** Turret/zenit/kredit zavodini T2 ga yangilaydimi (ekstraktorlardan keyin). */
+  defenseUpgrades: boolean;
+  /** Kredit zavodlari chegarasi (bo'sh resurs nuqtalari tugagach quriladi). 0 = qurmaydi. */
+  maxMints: number;
   /** Har zavod uchun kerakli daromad (kredit/s): daromad oshsa yangi quruqlik zavodi. */
   incomePerFactory: number;
   /** Yig'ilish nuqtasida ta'mirlash maskani: qachondan (tik; 0 = qurmaydi). */
@@ -104,6 +108,8 @@ const TABLE: Record<AiLevel, AiParams> = {
     upgradeFromTick: 12000,
     maxUpgrading: 1,
     upgradeMinCredits: 700,
+    defenseUpgrades: false,
+    maxMints: 0,
     incomePerFactory: 45,
     repairBayFromTick: 0,
     counterPct: 0,
@@ -144,6 +150,8 @@ const TABLE: Record<AiLevel, AiParams> = {
     upgradeFromTick: 6000,
     maxUpgrading: 1,
     upgradeMinCredits: 500,
+    defenseUpgrades: true,
+    maxMints: 1,
     incomePerFactory: 30,
     repairBayFromTick: 6000,
     counterPct: 20,
@@ -160,7 +168,7 @@ const TABLE: Record<AiLevel, AiParams> = {
     maxLandFactories: 3,
     maxAirFactories: 1,
     airFromTick: 10800,
-    labFromTick: 14400,
+    labFromTick: 10800,
     useArtillery: true,
     useBombers: true,
     idleMoney: 900,
@@ -185,6 +193,8 @@ const TABLE: Record<AiLevel, AiParams> = {
     upgradeFromTick: 3600,
     maxUpgrading: 2,
     upgradeMinCredits: 0,
+    defenseUpgrades: true,
+    maxMints: 2,
     incomePerFactory: 25,
     repairBayFromTick: 4800,
     counterPct: 50,

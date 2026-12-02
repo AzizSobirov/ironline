@@ -6,6 +6,36 @@ import { TILE_PX } from '../camera';
 import { fbm, hash2, mix } from './palette';
 
 const T = TILE_PX;
+/** Suvning qavariq burchaklari radiusi (piksel). */
+const SHORE_R = 13;
+const isLandT = (t: number): boolean => t === Terrain.Ground || t === Terrain.Sand || t === Terrain.Rock;
+
+/** Chorak doira nuqtalari (a0 dan a1 gacha), birinchi nuqtasiz. arc/arcTo ishlatilmaydi:
+ *  nol uzunlikdagi bo'laklar ba'zi mobil GPU'larda ekran bo'ylab cho'zilgan "nur" artefaktlarini beradi. */
+const ARC_STEPS = 5;
+function arcPts(g: Graphics, cx: number, cy: number, r: number, a0: number, a1: number): void {
+  for (let i = 1; i <= ARC_STEPS; i++) {
+    const a = a0 + ((a1 - a0) * i) / ARC_STEPS;
+    g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+  }
+}
+
+/** Har bir burchak alohida radiusli to'rtburchak (suv tile'i shakli). */
+function roundTile(g: Graphics, x0: number, y0: number, x1: number, y1: number, r: readonly number[]): Graphics {
+  const [nw, ne, se, sw] = r;
+  const P = Math.PI;
+  g.moveTo(x0 + nw, y0);
+  if (x1 - ne > x0 + nw) g.lineTo(x1 - ne, y0);
+  if (ne) arcPts(g, x1 - ne, y0 + ne, ne, -P / 2, 0);
+  if (y1 - se > y0 + ne) g.lineTo(x1, y1 - se);
+  if (se) arcPts(g, x1 - se, y1 - se, se, 0, P / 2);
+  if (x0 + sw < x1 - se) g.lineTo(x0 + sw, y1);
+  if (sw) arcPts(g, x0 + sw, y1 - sw, sw, P / 2, P);
+  if (y0 + nw < y1 - sw) g.lineTo(x0, y0 + nw);
+  if (nw) arcPts(g, x0 + nw, y0 + nw, nw, P, P * 1.5);
+  return g.closePath();
+}
+
 /** Bo'lak o'lchami, tile'larda. */
 const CHUNK = 16;
 
@@ -93,8 +123,8 @@ export class TerrainView {
         const ex = Math.min(w, cx + CHUNK), ey = Math.min(h, cy + CHUNK);
         const base = new Graphics();
         const top = new Graphics();
-        this.drawBase(base, cx, cy, ex, ey, at, depth, w);
-        this.drawTop(top, cx, cy, ex, ey, at);
+        this.drawBase(base, cx, cy, ex, ey, at);
+        this.drawTop(top, cx, cy, ex, ey, at, depth);
         this.baseLayer.addChild(base);
         this.topLayer.addChild(top);
         this.chunks.push({ x0: cx * T - 16, y0: cy * T - 16, x1: ex * T + 16, y1: ey * T + 16, base, top });
@@ -138,7 +168,7 @@ export class TerrainView {
 
   private drawBase(
     g: Graphics, cx: number, cy: number, ex: number, ey: number,
-    at: (x: number, y: number) => number, depth: Uint8Array, w: number,
+    at: (x: number, y: number) => number,
   ): void {
     for (let y = cy; y < ey; y++) {
       for (let x = cx; x < ex; x++) {
@@ -147,10 +177,21 @@ export class TerrainView {
         const n = fbm(x / 7, y / 7, 3);
         const r = hash2(x, y, 11);
         if (t === Terrain.Water) {
-          const d = Math.min(4, depth[y * w + x]);
-          const shallow = mix(0x337a8f, 0x1d4862, (d - 1) / 3);
-          g.rect(px, py, T, T).fill(mix(shallow, 0x15364b, n * 0.35));
-          if (r < 0.25 && d > 2) g.ellipse(px + 16, py + 16, 9 + r * 20, 4).fill({ color: 0x0f2c3f, alpha: 0.25 });
+          const lN = isLandT(at(x, y - 1)), lS = isLandT(at(x, y + 1));
+          const lW = isLandT(at(x - 1, y)), lE = isLandT(at(x + 1, y));
+          if (lN || lS || lW || lE) {
+            // qirg'oq: ostida quruqlik, ustida yumaloq burchakli suv
+            const sandy = at(x, y - 1) === Terrain.Sand || at(x, y + 1) === Terrain.Sand || at(x - 1, y) === Terrain.Sand || at(x + 1, y) === Terrain.Sand;
+            g.rect(px, py, T, T).fill(sandy ? mix(0x9c865a, 0xb59d6b, n) : mix(0x36462e, 0x45563a, n));
+            const R = [lN && lW ? SHORE_R : 0, lN && lE ? SHORE_R : 0, lS && lE ? SHORE_R : 0, lS && lW ? SHORE_R : 0];
+            // ho'l qirg'oq chizig'i
+            roundTile(g, px, py, px + T, py + T, R).fill({ color: 0x3b3524, alpha: 0.45 });
+            const i = 2;
+            roundTile(g, px + (lW ? i : 0), py + (lN ? i : 0), px + T - (lE ? i : 0), py + T - (lS ? i : 0), R.map((v) => (v ? v - 1 : 0)))
+              .fill(mix(0x3d8c9c, 0x2f7487, n));
+          } else {
+            g.rect(px, py, T, T).fill(mix(0x2f7487, 0x27667a, n));
+          }
         } else if (t === Terrain.Sand) {
           g.rect(px, py, T, T).fill(mix(0x9c865a, 0xb59d6b, n));
           if (r < 0.35) {
@@ -190,39 +231,60 @@ export class TerrainView {
     }
   }
 
-  private drawTop(g: Graphics, cx: number, cy: number, ex: number, ey: number, at: (x: number, y: number) => number): void {
-    const isLand = (t: number): boolean => t === Terrain.Ground || t === Terrain.Sand || t === Terrain.Rock;
-    // 1) Suv qirg'oqlari
+  private drawTop(
+    g: Graphics, cx: number, cy: number, ex: number, ey: number,
+    at: (x: number, y: number) => number, depth: Uint8Array,
+  ): void {
+    // 1) Suv chuqurligi: bir-birini qoplaydigan yumshoq doiralar — tile zinapoyalarisiz silliq o'tish
+    const map = this.map;
+    for (let y = cy; y < ey; y++) {
+      for (let x = cx; x < ex; x++) {
+        if (at(x, y) !== Terrain.Water || !map) continue;
+        const d = depth[y * map.w + x];
+        if (d < 2) continue;
+        const ccx = x * T + T / 2, ccy = y * T + T / 2;
+        // bir nechta past shaffoflikdagi konsentrik doira — qatlamlar qo'shilib, yumshoq gradient beradi
+        const k = d >= 4 ? 1.5 : d === 3 ? 1.25 : 1;
+        for (const [rad, al] of [[0.82, 0.05], [0.66, 0.06], [0.5, 0.07]] as const) g.circle(ccx, ccy, T * rad).fill({ color: 0x123a52, alpha: al * k });
+        const r = hash2(x, y, 11);
+        if (d >= 3 && r < 0.2) g.ellipse(ccx, ccy, 8 + r * 30, 3.5).fill({ color: 0x0c2a3c, alpha: 0.2 });
+      }
+    }
+    // 2) Qirg'oq ko'pigi: yumaloq burchaklar bo'ylab
     for (let y = cy; y < ey; y++) {
       for (let x = cx; x < ex; x++) {
         if (at(x, y) !== Terrain.Water) continue;
-        const px = x * T, py = y * T;
-        const shallow = { color: 0x5fa7b0, alpha: 0.45 };
-        const foam = { width: 1.6, color: 0xdff4f2, alpha: 0.6 };
-        const wet = { color: 0x000000, alpha: 0.14 };
-        if (isLand(at(x, y - 1))) {
-          g.rect(px, py, T, 5).fill(shallow);
-          g.moveTo(px, py + 1).lineTo(px + T, py + 1).stroke(foam);
-          g.rect(px, py - 3, T, 3).fill(wet);
-        }
-        if (isLand(at(x, y + 1))) {
-          g.rect(px, py + T - 5, T, 5).fill(shallow);
-          g.moveTo(px, py + T - 1).lineTo(px + T, py + T - 1).stroke(foam);
-          g.rect(px, py + T, T, 3).fill(wet);
-        }
-        if (isLand(at(x - 1, y))) {
-          g.rect(px, py, 5, T).fill(shallow);
-          g.moveTo(px + 1, py).lineTo(px + 1, py + T).stroke(foam);
-          g.rect(px - 3, py, 3, T).fill(wet);
-        }
-        if (isLand(at(x + 1, y))) {
-          g.rect(px + T - 5, py, 5, T).fill(shallow);
-          g.moveTo(px + T - 1, py).lineTo(px + T - 1, py + T).stroke(foam);
-          g.rect(px + T, py, 3, T).fill(wet);
+        const lN = isLandT(at(x, y - 1)), lS = isLandT(at(x, y + 1));
+        const lW = isLandT(at(x - 1, y)), lE = isLandT(at(x + 1, y));
+        if (!(lN || lS || lW || lE)) continue;
+        const i = 3.2;
+        const x0 = x * T + (lW ? i : 0), y0 = y * T + (lN ? i : 0);
+        const x1 = x * T + T - (lE ? i : 0), y1 = y * T + T - (lS ? i : 0);
+        const rr = SHORE_R - 2;
+        const nw = lN && lW, ne = lN && lE, se = lS && lE, sw = lS && lW;
+        // sayoz chiziq (ichkariga keng, shaffof)
+        const band = { width: 5, color: 0x6fb8c0, alpha: 0.28 };
+        const foam = { width: 1.5, color: 0xe4f6f3, alpha: 0.6 };
+        for (const [st, off] of [[band, 2.5], [foam, 0]] as const) {
+          const o = off;
+          const seg = (ax: number, ay: number, bx: number, by: number): void => {
+            if (Math.abs(bx - ax) + Math.abs(by - ay) > 0.5) g.moveTo(ax, ay).lineTo(bx, by);
+          };
+          if (lN) seg(x0 + (nw ? rr : 0), y0 + o, x1 - (ne ? rr : 0), y0 + o);
+          if (lS) seg(x0 + (sw ? rr : 0), y1 - o, x1 - (se ? rr : 0), y1 - o);
+          if (lW) seg(x0 + o, y0 + (nw ? rr : 0), x0 + o, y1 - (sw ? rr : 0));
+          if (lE) seg(x1 - o, y0 + (ne ? rr : 0), x1 - o, y1 - (se ? rr : 0));
+          const ra = rr - o;
+          const P = Math.PI;
+          if (nw) { g.moveTo(x0 + o, y0 + rr); arcPts(g, x0 + rr, y0 + rr, ra, P, P * 1.5); }
+          if (ne) { g.moveTo(x1 - rr, y0 + o); arcPts(g, x1 - rr, y0 + rr, ra, -P / 2, 0); }
+          if (se) { g.moveTo(x1 - o, y1 - rr); arcPts(g, x1 - rr, y1 - rr, ra, 0, P / 2); }
+          if (sw) { g.moveTo(x0 + rr, y1 - o); arcPts(g, x0 + rr, y1 - rr, ra, P / 2, P); }
+          g.stroke({ ...st, cap: 'round' });
         }
       }
     }
-    // 2) Qoyalar: ko'tarilgan ustki yuza, janub/sharq tomonda jarlik va soya
+    // 3) Qoyalar: ko'tarilgan ustki yuza, janub/sharq tomonda jarlik va soya
     const CLIFF = 9;
     for (let y = cy; y < ey; y++) {
       for (let x = cx; x < ex; x++) {

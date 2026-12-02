@@ -485,6 +485,22 @@ export class Controller {
     if (dbl) this.centerOn(ids);
   }
 
+  /** Sensor uchun: ekrandagi barcha jangovar birliklarni tanlash; tez ikkinchi bosish — butun armiya. */
+  private lastArmyTap = 0;
+  selectArmy(): void {
+    const now = performance.now();
+    const all = now - this.lastArmyTap < 450;
+    this.lastArmyTap = now;
+    const combat = (e: Entity): boolean => {
+      const d = getDef(e.defId);
+      return d.category === 'unit' && d.builds.length === 0 && e.team === LOCAL_TEAM;
+    };
+    const src = all ? this.world.entities : this.ctx.renderer.entitiesOnScreen(this.world, LOCAL_TEAM);
+    const ids = src.filter(combat).map((e) => e.id);
+    this.setSelection(ids);
+    this.ctx.toast(ids.length ? `${all ? 'Butun armiya' : 'Ekrandagi armiya'}: ${ids.length} ta` : "Jangovar birlik yo'q", 'info', 'army', 1500);
+  }
+
   centerOn(ids: number[]): void {
     let sx = 0;
     let sy = 0;

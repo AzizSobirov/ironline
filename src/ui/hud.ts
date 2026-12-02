@@ -1,6 +1,7 @@
 // O'yin ichidagi HUD: yuqori panel, o'ng sidebar (minimap + qurish), pastki tanlov paneli,
 // xabarlar, rejim chipi va sensor boshqaruvlari. DOM ~5 Hz da, faqat o'zgarganda yoziladi.
 import type { Input } from '../game/input';
+import { fullscreenSupported, onFullscreenChange, toggleFullscreen } from './fullscreen';
 import { MILLI_TO_PX } from '../game/camera';
 import type { SimEvent, WorldView } from '../sim/types';
 import { getDef } from '../sim/defs';
@@ -51,7 +52,6 @@ export class Hud {
   private drawerBtn: HTMLButtonElement;
   private modeChip: HTMLElement;
   private modeText: HTMLElement;
-  private boxBtn: HTMLButtonElement;
   private placeBar: HTMLElement;
 
   private hudT = 0;
@@ -99,6 +99,7 @@ export class Hud {
         { class: 'tb-right' },
         this.perfBox,
         this.speedBtn,
+        fullscreenSupported() ? this.makeFsBtn() : null,
         h('button', { class: 'tb-btn', type: 'button', 'aria-label': 'Pauza (Esc)', title: 'Pauza (Esc)', html: UI_ICONS.pause, onclick: handlers.pause }),
         this.drawerBtn,
       ),
@@ -128,12 +129,6 @@ export class Hud {
     );
 
     // ---- sensor boshqaruvlari
-    this.boxBtn = h(
-      'button',
-      { class: 'fab box-fab', type: 'button', 'aria-pressed': 'false', 'aria-label': 'Ramka bilan tanlash rejimi', onclick: () => this.toggleBoxMode() },
-      h('span', { class: 'cmd-icon', html: UI_ICONS.box }),
-      h('span', null, 'Ramka'),
-    );
     this.placeBar = h(
       'div',
       { class: 'placebar', hidden: true },
@@ -147,12 +142,21 @@ export class Hud {
       topbar,
       this.sidebar,
       h('div', { class: 'center-top' }, this.modeChip, this.placeBar, this.toasts.root),
-      h('div', { class: 'touchbar' }, this.boxBtn),
+      h(
+        'div',
+        { class: 'touchbar' },
+        h(
+          'button',
+          { class: 'fab', type: 'button', 'aria-label': "Armiyani tanlash (ikki marta — butun xaritadagi)", onclick: () => this.ctrl.selectArmy() },
+          h('span', { class: 'cmd-icon', html: UI_ICONS.units }),
+          h('span', null, 'Armiya'),
+        ),
+      ),
       this.tooltip.root,
     );
 
-    // Keng ekranda tanlov paneli sidebar ichida (minimap ostida), torda — pastda suzuvchi panel
-    const wide = window.matchMedia('(min-width: 901px)');
+    // Keng ekranda va telefon landscape'da tanlov paneli o'ng sidebar ichida (minimap ostida); portret/torda — pastda suzuvchi panel
+    const wide = window.matchMedia('(min-width: 901px), (orientation: landscape) and (min-width: 560px)');
     const placeSel = (): void => {
       if (wide.matches) this.sidebar.insertBefore(this.sel.root, this.build.root);
       else this.root.append(this.sel.root);
@@ -219,6 +223,15 @@ export class Hud {
     return window.matchMedia('(max-width: 900px)').matches;
   }
 
+  private makeFsBtn(): HTMLButtonElement {
+    const b = h('button', { class: 'tb-btn tb-fs', type: 'button', 'aria-label': "To'liq ekran", title: "To'liq ekran", html: UI_ICONS.fullscreen, onclick: () => void toggleFullscreen() });
+    onFullscreenChange((on) => {
+      b.innerHTML = on ? UI_ICONS.fullscreenExit : UI_ICONS.fullscreen;
+      setAttr(b, 'aria-label', on ? "To'liq ekrandan chiqish" : "To'liq ekran");
+    });
+    return b;
+  }
+
   private toggleDrawer(): void {
     this.setDrawer(!this.sidebar.classList.contains('open'));
   }
@@ -230,10 +243,6 @@ export class Hud {
     if (open) this.minimap.layout();
   }
 
-  private toggleBoxMode(): void {
-    this.input.touchBoxMode = !this.input.touchBoxMode;
-    setAttr(this.boxBtn, 'aria-pressed', this.input.touchBoxMode ? 'true' : 'false');
-  }
 
   private onModeChange(): void {
     const m = this.ctrl.mode;

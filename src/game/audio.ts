@@ -21,6 +21,7 @@ const RATE_LIMIT: Record<string, number> = {
   missile: 2,
   laser: 2,
   flak: 2,
+  flame: 1,
   impact: 2,
   boom: 3,
   death: 3,
@@ -477,6 +478,13 @@ export class GameAudio {
         if (!this.rateOk(k) || !this.claimVoice(0.22, false)) return;
         this.tone('sfx', sp.pan, { type: 'sawtooth', f0: this.jitter(1900), f1: 220, dur: 0.2, gain: 0.13 * g, lp: this.mf(5000, sp) });
         this.tone('sfx', sp.pan, { type: 'sine', f0: this.jitter(2800), f1: 700, dur: 0.16, gain: 0.1 * g });
+        break;
+      }
+      case 'flame': {
+        // Olov purkagich: past "vush" + mayda chirsillash. Tez-tez otadi — qattiq cheklangan.
+        if (!this.rateOk(k) || !this.cooldownOk('flame', 140) || !this.claimVoice(0.2, false)) return;
+        this.noise('sfx', sp.pan, { buf: this.brown ?? undefined, dur: 0.2, gain: 0.2 * g, attack: 0.03, filter: 'lowpass', f0: this.mf(this.jitter(900, 0.2), sp), f1: 300, q: 0.7 });
+        if (Math.random() < 0.5) this.noise('sfx', sp.pan, { dur: 0.04, gain: 0.07 * g, filter: 'highpass', f0: this.mf(this.jitter(3200, 0.25), sp), q: 0.8, delay: Math.random() * 0.08 });
         break;
       }
       case 'flak': {

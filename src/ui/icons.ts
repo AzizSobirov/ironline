@@ -11,9 +11,26 @@ const DEF_PATHS: Record<string, string> = {
   repair_bay: '<rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M12 7.5v9M7.5 12h9"/>',
   turret: '<rect x="4.5" y="14" width="15" height="6.5" rx="1"/><circle cx="12" cy="12.5" r="3.8"/><path d="m14.6 9.9 5.6-5.6"/>',
   aa_turret: '<rect x="4.5" y="15" width="15" height="5.5" rx="1"/><circle cx="12" cy="14.5" r="3"/><path d="m10 12.2-2.8-8.5M14 12.2l2.8-8.5"/>',
+  turret_t2: '<rect x="3" y="14" width="18" height="6.5" rx="1"/><path d="M6 14v-2h12v2"/><circle cx="12" cy="11.5" r="4"/><path d="m13.6 7.4 5.2-5.2M16.1 9.9l5.2-5.2"/><path d="m3 7 2.5-2.5L8 7"/>',
+  aa_turret_t2: '<rect x="4.5" y="15" width="15" height="5.5" rx="1"/><circle cx="12" cy="14.5" r="3"/><path d="m9.8 12.3-2.6-8.6M11.2 11.6 10.4 3M12.8 11.6l.8-8.6M14.2 12.3l2.6-8.6"/><path d="M19 5.5a3 3 0 0 0 3 3M20.5 7l1.5-1.5"/>',
+  mint: '<path d="M3 21V11h9v10"/><path d="M5 11V6.5h2.5V11"/><circle cx="17" cy="16.5" r="4.5"/><path d="M17 14.5v4"/><path d="M2 21h20"/>',
+  mint_t2: '<path d="M3 21V11h9v10"/><path d="M4.5 11V6h2v5M8.5 11V7.5h2V11"/><circle cx="17" cy="16.5" r="4.5"/><circle cx="17" cy="16.5" r="2"/><path d="m14.5 8.5 2.5-2.5 2.5 2.5"/><path d="M2 21h20"/>',
+  // --- yangilanishlar: T2 — bitta "^" shevron, T3 — qo'sh shevron
+  extractor_t3: '<path d="M8 21 12 8l4 13"/><path d="M9.4 16.5h5.2M10.6 12.5h2.8"/><rect x="2.5" y="11" width="3.5" height="10" rx="1.5"/><rect x="18" y="11" width="3.5" height="10" rx="1.5"/><path d="m9.5 4.5 2.5-2.5 2.5 2.5M9.5 7.5 12 5l2.5 2.5"/><path d="M2 21h20"/>',
+  turret_t3: '<rect x="2.5" y="15" width="19" height="6" rx="1"/><path d="M4.5 15v-2.5h2v1.5h2.5v-1.5h6v1.5h2.5v-1.5h2V15"/><circle cx="11" cy="11" r="3.8"/><path d="m12.6 7.4 6-6M14.6 9.4l7-7M10.6 7.4 14 4"/><path d="m2 6 2.5-2.5L7 6M2 9l2.5-2.5L7 9"/>',
+  aa_turret_t3: '<rect x="3.5" y="15.5" width="17" height="5" rx="1"/><circle cx="12" cy="14.5" r="3"/><path d="m9.8 12.3-2.6-8.6M11.2 11.6 10.4 3M12.8 11.6l.8-8.6M14.2 12.3l2.6-8.6"/><path d="M18.5 4a4.5 4.5 0 0 0 4 4.5M20.5 6.5 22.5 4.5"/><path d="m1.5 7 2-2 2 2M1.5 10l2-2 2 2"/>',
+  mint_t3: '<path d="M3 21V11h9v10"/><path d="M4.5 11V6h2v5M8.5 11V7.5h2V11"/><circle cx="17" cy="16.5" r="4.5"/><circle cx="17" cy="16.5" r="2"/><path d="m14.5 6.5 2.5-2.5 2.5 2.5M14.5 9.5 17 7l2.5 2.5"/><path d="M2 21h20"/>',
+  hq_t2: '<path d="M3 20.5V9l9-5 9 5v11.5z"/><path d="M9 20.5V15h6v5.5"/><path d="M1.5 20.5V16h3v4.5M19.5 20.5V16h3v4.5"/><path d="m9.5 11 2.5-2.5 2.5 2.5"/><path d="M1 20.5h22"/>',
+  hq_t3: '<path d="M4 20.5V9l8-4.5L20 9v11.5z"/><path d="M9.5 20.5V16h5v4.5"/><path d="M1 20.5V8h1.5v1.5H4V8M20 8h1.5v1.5H23V8v12.5"/><path d="M12 4.5V2M12 2h3"/><path d="m9.5 10 2.5-2.5 2.5 2.5M9.5 13l2.5-2.5 2.5 2.5"/><path d="M1 20.5h22"/>',
+  repair_bay_t2: '<rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M12 9.5v8M8 13.5h8"/><path d="M3.5 8 8 3.5M20.5 8 16 3.5"/><path d="m9.5 7.5 2.5-2.5 2.5 2.5"/>',
+  repair_bay_t3: '<rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M12 11.5v7M8.5 15h7"/><path d="M3.5 8 8 3.5M20.5 8 16 3.5M3.5 16 8 20.5M20.5 16 16 20.5"/><path d="m9.5 6.5 2.5-2.5 2.5 2.5M9.5 9.5 12 7l2.5 2.5"/>',
+  factory_land_t2: '<path d="M3 21V11l5 3v-3l5 3V7.5l8 4V21z"/><path d="M6.5 17.5h2M11.5 17.5h2M16.5 17.5h2"/><path d="m3 7 2.5-2.5L8 7"/>',
+  factory_land_t3: '<path d="M3 21V11l5 3v-3l5 3V7.5l8 4V21z"/><path d="M6.5 17.5h2M11.5 17.5h2M16.5 17.5h2"/><path d="m3 5.5 2.5-2.5L8 5.5M3 8.5 5.5 6 8 8.5"/>',
+  factory_air_t2: '<path d="M3 19.5v-5a9 9 0 0 1 18 0v5z"/><path d="M2 19.5h20"/><path d="M9 19.5v-4h6v4"/><path d="m9.5 4.5 2.5-2.5 2.5 2.5"/>',
+  factory_air_t3: '<path d="M3 19.5v-5a9 9 0 0 1 9-9 9 9 0 0 1 9 9v5z"/><path d="M2 19.5h20"/><path d="M9 19.5v-4h6v4"/><path d="m1 6 2.5-2.5L6 6M1 9l2.5-2.5L6 9"/>',
   wall: '<path d="M3 7.5h18V20H3z"/><path d="M3 13.8h18M9 7.5v6.3M15 7.5v6.3M6 13.8V20M12 13.8V20M18 13.8V20"/>',
   // --- birliklar
-  builder: '<path d="M2 17.5v-5h9V8.5h5l3 4h3v5z"/><circle cx="6" cy="18" r="2"/><circle cx="17" cy="18" r="2"/><path d="M11 8.5 6.5 3.5 4 6.5"/>',
+  builder: '<path d="M2 17.5v-5h9V8.5h5l3 4h3v5z"/><circle cx="6" cy="18" r="2"/><circle cx="17" cy="18" r="2"/><path d="M11 8.5 6.5 3.5 4 6.5v2.5"/><path d="M14 10.5h2"/>',
   scout: '<path d="M3 15.5 5 10.5h9.5l4.5 3h2v2z"/><circle cx="7" cy="16.5" r="2"/><circle cx="17" cy="16.5" r="2"/><path d="m9 10.5 1-3.5"/>',
   light_tank: '<rect x="3" y="13" width="18" height="6.5" rx="3.2"/><path d="M7 13V9.8h7V13"/><path d="M14 11.4h7"/>',
   heavy_tank: '<rect x="2" y="13" width="20" height="7.5" rx="3.7"/><path d="M5.5 13V8.6h9.5V13"/><path d="M15 9.8h7M15 11.9h7"/>',
@@ -23,6 +40,12 @@ const DEF_PATHS: Record<string, string> = {
   gunship: '<path d="M2 5.5h20M12 5.5V9"/><path d="M6 12.5C6 10.5 8 9 11 9h3c3 0 4.5 1.8 4.5 3.8S16.6 16 14 16H9c-2 0-3-1.6-3-3.5z"/><path d="M6 12.5H1.5"/><path d="m9.5 16-1 3M15 16l1 3M7 19h11"/>',
   bomber: '<path d="M12 2v19M2 12.5 12 9l10 3.5-10 2.2zM8 20.5l4-2 4 2"/>',
   interceptor: '<path d="m12 2 3 8.5 7 7v2.3l-10-4-10 4v-2.3l7-7z"/>',
+  flame_tank: '<rect x="2.5" y="13" width="18" height="6.5" rx="3.2"/><path d="M6.5 13V9.8h6.5V13"/><path d="M13 11.4h4.5l1.5-1.2v2.4l-1.5-1.2"/><path d="M20.5 9.5c1.2.6 1.2 3.2 0 3.8M21.8 8.3c1.8 1.2 1.8 5 0 6.2"/><rect x="2" y="9.5" width="4" height="3.5" rx="1.5"/>',
+  laser_tank: '<rect x="3" y="13" width="18" height="6.5" rx="3.2"/><path d="M7 13v-2.8a2.5 2.5 0 0 1 5 0V13"/><path d="M12 10.8h6M14 9.3v3M16.5 9.3v3"/><path d="M19.5 10.8h2.5M21 8.8l1.5-1M21 12.8l1.5 1"/>',
+  missile_tank: '<path d="M2 18.5v-4.5h20v4.5z"/><circle cx="5.5" cy="19.5" r="1.5"/><circle cx="12" cy="19.5" r="1.5"/><circle cx="18.5" cy="19.5" r="1.5"/><path d="M5 14 9 7.5h9L14 14"/><path d="m10.5 7.5 2-3.5M13.5 7.5l2-3.5M16.5 7.5l2-3.5"/>',
+  mammoth: '<rect x="1.5" y="13.5" width="21" height="7.5" rx="3.7"/><path d="M4 13.5V8.5h10.5v5"/><path d="M14.5 9.3h8M14.5 12h8"/><path d="M5 8.5V6.5h4v2"/><path d="M5 17.2h14"/>',
+  heavy_gunship: '<path d="M1.5 4.5h21M12 4.5V8"/><path d="M5.5 12.5C5.5 10 7.8 8 11 8h3.5c3.2 0 5 2 5 4.5S17.4 17 14.5 17H9c-2.2 0-3.5-2-3.5-4.5z"/><path d="M5.5 12.5H1"/><path d="M8 13.5h8"/><path d="m9 17-1 3M15.5 17l1 3M6.5 20h12"/>',
+  heavy_bomber: '<path d="M12 2v19.5M1 13.5 12 8.5l11 5-11 2.5z"/><path d="M7.5 21l4.5-2 4.5 2"/><path d="M5 12v2.5M8 10.6v2.6M16 10.6v2.6M19 12v2.5"/>',
   titan: '<rect x="7" y="3.5" width="10" height="7.5" rx="1.5"/><path d="M17 6.5h4.5M9.5 11 6.5 16v5M14.5 11l3 5v5M4 21h4.5M15.5 21H20"/>',
 };
 
@@ -38,6 +61,8 @@ export function defIcon(defId: string): string {
 /** UI belgilari (tugmalar uchun). */
 export const UI_ICONS = {
   pause: svg('<path d="M8 5v14M16 5v14"/>'),
+  fullscreen: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
+  fullscreenExit: svg('<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'),
   play: svg('<path d="M7 4.5v15l12-7.5z"/>'),
   menu: svg('<path d="M4 7h16M4 12h16M4 17h16"/>'),
   close: svg('<path d="M6 6l12 12M18 6 6 18"/>'),
@@ -50,7 +75,16 @@ export const UI_ICONS = {
   aggressive: svg('<path d="M4 20 15 9M15 9V4h5v5h-5"/><path d="m4 14 6 6"/>'),
   hold: svg('<path d="M6 4v16M6 5h11l-2.5 4L17 13H6"/>'),
   passive: svg('<circle cx="12" cy="12" r="8"/><path d="M8.5 12h7"/>'),
-  credits: svg('<rect x="3" y="6" width="18" height="12" rx="1.5"/><path d="M7 12h10M12 9v6"/>', ' class="ic-cr"'),
+  credits: svg(
+    '<circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity="0.18"/><circle cx="12" cy="12" r="6.3" stroke-opacity="0.55" stroke-width="1.1"/><path d="M14.3 9.6a3.2 3.2 0 1 0 0 4.8" stroke-width="1.9"/>',
+    ' class="ic-cr"',
+  ),
   units: svg('<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19c.6-3.3 2.8-5 5.5-5s4.9 1.7 5.5 5"/><path d="M15.5 6.2a3 3 0 0 1 0 5.6M17.5 14.4c1.6.7 2.6 2.3 3 4.6"/>'),
   clock: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
+};
+
+/** Qo'shimcha UI belgilari: qulf (qurish talabi bajarilmagan), yangilanish strelkasi. */
+export const UI_EXTRA_ICONS = {
+  lock: svg('<rect x="5" y="10.5" width="14" height="10" rx="1.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><path d="M12 14.5v2.5"/>'),
+  upgrade: svg('<path d="M12 20V5M6 11l6-6 6 6"/><path d="M5 20h14"/>'),
 };

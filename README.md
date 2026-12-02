@@ -55,5 +55,5 @@ Bitta serverda bir vaqtda bir nechta xona (16 tagacha) o'ynashi mumkin. Xost xar
 **Chiqish/Menyu** tugmasi bilan ataylab chiqqan o'yinchi qaytib kira olmaydi.
 
 - Chat: o'yinda `Enter` (yuborish), `Esc` (yopish). Xabarlar yuqori chap burchakda chiqadi. AI raqiblar ham vaqti-vaqti bilan yozadi.
-- Sinxronlash: deterministik lockstep (150 ms kirish kechikishi), har 20 tikda hash tekshiriladi.
+- Sinxronlash: deterministik lockstep (100 ms kirish kechikishi), har 20 tikda hash tekshiriladi.
 - Tarmoq o'yinida tezlik va pauza o'chirilgan (menyu ochilsa ham o'yin davom etadi).

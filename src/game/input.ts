@@ -48,7 +48,10 @@ const DRAG_PX = 6;
 const TOUCH_DRAG_PX = 12;
 const DBL_MS = 320;
 const DBL_PX = 10;
-const LONG_MS = 520;
+/** Sensor: shuncha ushlab turilsa "ramka" qurollanadi — keyin sudrash ramka chizadi,
+ *  sudramasdan qo'yib yuborish — uzoq bosish buyrug'i (hujum-yurish). */
+const HOLD_MS = 320;
+const HOLD_DRAG_PX = 8;
 const EDGE_PX = 8;
 const KEY_PAN = 720; // ekran pikseli / sekund
 
@@ -59,8 +62,6 @@ function mods(e: MouseEvent | KeyboardEvent): Mods {
 export class Input {
   /** false bo'lsa (menyu ochiq) — kamera va kiritish o'chiq. */
   enabled = false;
-  /** Sensor uchun "Ramka" rejimi: bir barmoq bilan sudrash — ramka tanlash (kamera emas). */
-  touchBoxMode = false;
   /** Oxirgi kiritish sensor bilan bo'lganmi. */
   lastWasTouch = false;
 
@@ -71,7 +72,10 @@ export class Input {
   private mouse = { x: -1, y: -1, inside: false };
   private lastClick = { x: 0, y: 0, t: -1e9 };
   private longTimer = 0;
-  private longFired = false;
+  /** Barmoq HOLD_MS ushlab turildi (ramka yoki uzoq bosish kutilmoqda). */
+  private holdArmed = false;
+  /** Qurollangandan keyin sudraldi — ramka chizilmoqda. */
+  private boxing = false;
 
   constructor(
     private el: HTMLElement,
@@ -178,21 +182,25 @@ export class Input {
     // sensor
     if (this.pts.size >= 2) {
       this.multiTouch = true;
+      this.holdArmed = false;
+      this.boxing = false;
       window.clearTimeout(this.longTimer);
       this.cb.boxPreview(null);
       this.pinchDist = this.currentPinch();
       return;
     }
-    this.longFired = false;
+    this.holdArmed = false;
+    this.boxing = false;
     window.clearTimeout(this.longTimer);
     this.longTimer = window.setTimeout(() => {
       const cur = this.pts.get(e.pointerId);
       if (cur && !cur.moved && !this.multiTouch) {
-        this.longFired = true;
-        if (navigator.vibrate) navigator.vibrate(15);
-        this.cb.longPress(cur.x, cur.y);
+        this.holdArmed = true;
+        if (navigator.vibrate) navigator.vibrate(12);
+        // nuqta ko'rinishidagi ramka — "endi sudrash tanlaydi" degan ishora
+        if (this.cb.canBox()) this.cb.boxPreview({ x0: cur.sx, y0: cur.sy, x1: cur.x, y1: cur.y });
       }
-    }, LONG_MS);
+    }, HOLD_MS);
   };
 
   private onMove = (e: PointerEvent): void => {
@@ -236,13 +244,21 @@ export class Input {
       pt.moved = true;
       return;
     }
+    if (this.multiTouch) return;
+    if (this.holdArmed) {
+      // ushlab turib sudrash — ramka bilan tanlash
+      if (!this.boxing && Math.hypot(p.x - pt.sx, p.y - pt.sy) > HOLD_DRAG_PX) this.boxing = this.cb.canBox();
+      if (this.boxing) {
+        pt.moved = true;
+        this.cb.boxPreview({ x0: pt.sx, y0: pt.sy, x1: p.x, y1: p.y });
+      }
+      return;
+    }
     if (!pt.moved && Math.hypot(p.x - pt.sx, p.y - pt.sy) > TOUCH_DRAG_PX) {
       pt.moved = true;
       window.clearTimeout(this.longTimer);
     }
-    if (!pt.moved || this.multiTouch) return;
-    if (this.touchBoxMode && this.cb.canBox()) this.cb.boxPreview({ x0: pt.sx, y0: pt.sy, x1: p.x, y1: p.y });
-    else this.cam.panByScreen(dx, dy);
+    if (pt.moved) this.cam.panByScreen(dx, dy);
   };
 
   private onUp = (e: PointerEvent): void => {
@@ -275,23 +291,34 @@ export class Input {
     } else {
       this.pinchDist = this.currentPinch();
     }
-    if (wasMulti || this.longFired) {
+    const armed = this.holdArmed;
+    const boxing = this.boxing;
+    this.holdArmed = false;
+    this.boxing = false;
+    if (wasMulti) {
       this.cb.boxPreview(null);
       return;
     }
-    if (pt.moved) {
-      if (this.touchBoxMode && this.cb.canBox()) {
-        this.cb.boxPreview(null);
-        this.cb.box(pt.sx, pt.sy, p.x, p.y, m);
-      }
+    if (boxing) {
+      this.cb.boxPreview(null);
+      if (this.cb.canBox()) this.cb.box(pt.sx, pt.sy, p.x, p.y, m);
       return;
     }
+    if (armed) {
+      // ushlab turildi, sudralmadi — uzoq bosish (hujum-yurish)
+      this.cb.boxPreview(null);
+      this.cb.longPress(pt.sx, pt.sy);
+      return;
+    }
+    if (pt.moved) return;
     this.tap(p.x, p.y, m, true);
   };
 
   private onCancel = (e: PointerEvent): void => {
     this.pts.delete(e.pointerId);
     window.clearTimeout(this.longTimer);
+    this.holdArmed = false;
+    this.boxing = false;
     if (this.pts.size === 0) {
       this.multiTouch = false;
       this.pinchDist = 0;

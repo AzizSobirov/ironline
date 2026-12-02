@@ -21,14 +21,15 @@ export interface Settings {
   ambient: boolean;
   /** Grafika sifati: render o'lchami (Retina'da GPU yukini keskin kamaytiradi). */
   quality: Quality;
-  /** Kadrlar chastotasi chegarasi (0 = cheklovsiz, ekran chastotasi). */
-  fpsCap: number;
+  /** Kadrlar chastotasi: FPS_AUTO (-1) = vaziyatga qarab 30..120, aks holda qat'iy chegara. */
+  fpsMode: number;
   /** Yuqori panelda FPS, kadr vaqti va ping. */
   showPerf: boolean;
 }
 
 export type Quality = 'low' | 'medium' | 'high';
-export const FPS_CAPS = [30, 60, 0];
+export const FPS_AUTO = -1;
+export const FPS_MODES = [FPS_AUTO, 30, 60, 120];
 
 /** Sifat -> render resolution (devicePixelRatio bilan cheklanadi). */
 export function qualityResolution(q: Quality): number {
@@ -50,7 +51,7 @@ const DEFAULTS: Settings = {
   muted: false,
   ambient: false,
   quality: 'medium',
-  fpsCap: 60,
+  fpsMode: FPS_AUTO,
   showPerf: true,
 };
 
@@ -70,7 +71,8 @@ export function loadSettings(): Settings {
       s.muted = s.muted === true;
       s.ambient = s.ambient === true;
       if (s.quality !== 'low' && s.quality !== 'medium' && s.quality !== 'high') s.quality = DEFAULTS.quality;
-      if (!FPS_CAPS.includes(s.fpsCap)) s.fpsCap = DEFAULTS.fpsCap;
+      if (!FPS_MODES.includes(s.fpsMode)) s.fpsMode = DEFAULTS.fpsMode;
+      delete (s as { fpsCap?: unknown }).fpsCap; // eski versiya maydoni
       s.showPerf = s.showPerf !== false;
       return s;
     }

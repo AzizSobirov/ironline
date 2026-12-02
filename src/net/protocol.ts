@@ -17,7 +17,7 @@
 import type { Command, GameSetup, TeamCommand } from '../sim/types';
 
 export const NET_PORT = 8787;
-export const INPUT_DELAY = 3; // tik (50 ms * 3 = 150 ms)
+export const INPUT_DELAY = 2; // tik (50 ms * 2 = 100 ms; LAN uchun yetarli)
 export const HASH_EVERY = 20; // tik
 
 export interface NetGameOptions {

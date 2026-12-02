@@ -3,6 +3,7 @@ import type { EntityDef, WeaponDef } from '../sim/defs';
 import { getDef } from '../sim/defs';
 import { TICKS_PER_SEC } from './ctx';
 import { fmt1, fmtNum, h } from './dom';
+import { UI_EXTRA_ICONS } from './icons';
 
 /** Qurol: nishon turlari, masofa (tile), DPS; vsBuilding — binolarga ko'paytiruvchi (masalan "×4"), 100% bo'lsa null. */
 export function weaponSummary(w: WeaponDef): { targets: string; range: string; dps: string; vsBuilding: string | null } {
@@ -17,7 +18,7 @@ export function weaponSummary(w: WeaponDef): { targets: string; range: string; d
 /** Ta'mirlash maskani: "N%/s, radius R tile"; davolamasa null. */
 export function healSummary(d: EntityDef): string | null {
   if (d.healRange <= 0 || d.healRate <= 0) return null;
-  return `${fmt1(d.healRate)}%/s, radius ${fmt1(d.healRange / 1000)} tile`;
+  return `${fmt1(d.healRate)}%/s, radius ${fmt1(d.healRange / 1000)} tile, ${d.healTargets} ta birlik`;
 }
 
 export function buildSeconds(d: EntityDef): string {
@@ -79,7 +80,8 @@ export class Tooltip {
         r.append(row('Zirh', `${d.armor}${delta}`, 'mono'));
       }
       if (d.speed > 0) r.append(row('Tezlik', `${fmt1((d.speed * TICKS_PER_SEC) / 1000)} tile/s`, 'mono'));
-      if (opts.locked && d.requires) r.append(h('div', { class: 'tt-lock' }, `Talab: ${getDef(d.requires).name}`));
+      if (opts.locked && d.requires)
+        r.append(h('div', { class: 'tt-lock' }, h('span', { class: 'tt-lock-ic', html: UI_EXTRA_ICONS.lock }), h('span', null, `Talab: ${getDef(d.requires).name}`)));
     }
     this.root.hidden = false;
     // Joylash (faqat ko'rsatishda o'qiladi — har kadrda emas)

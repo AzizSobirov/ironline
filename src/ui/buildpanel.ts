@@ -5,7 +5,7 @@ import { getDef } from '../sim/defs';
 import type { Controller } from './controller';
 import { LOCAL_TEAM, type GameCtx } from './ctx';
 import { fmtNum, h, setAttr, setClass, setStyle, setText } from './dom';
-import { defIcon } from './icons';
+import { UI_EXTRA_ICONS, defIcon } from './icons';
 import type { Tooltip } from './tooltip';
 
 type Spec =
@@ -117,7 +117,7 @@ export class BuildPanel {
       const cost = h('span', { class: 'bp-cost mono' }, fmtNum(d.cost));
       const badge = h('span', { class: 'bp-badge mono', hidden: true });
       const sweep = h('span', { class: 'bp-sweep', 'aria-hidden': 'true' });
-      const lock = h('span', { class: 'bp-lock' });
+      const lock = h('span', { class: 'bp-lock', 'aria-hidden': 'true', html: UI_EXTRA_ICONS.lock });
       const up = !!d.upgradeFrom;
       const btn = h(
         'button',
@@ -218,7 +218,6 @@ export class BuildPanel {
       setClass(it.btn, 'locked', locked);
       setClass(it.btn, 'poor', !locked && credits < d.cost);
       setClass(it.btn, 'active', placing === it.id);
-      setText(it.lock, locked && d.requires ? `Talab: ${getDef(d.requires).name}` : '');
       let count = 0;
       let prog = -1;
       if (spec.kind === 'produce') {

@@ -62,9 +62,8 @@ const REPAIR_COST_DIV = 4; // ta'mir narxi: proporsional narxning 25%
 // Avval turret ~85 hp/s, HQ ~300 hp/s tiklanardi — quruvchilar bazani yengilmas qilib qo'yardi.
 const REPAIR_SLOW = 4;
 const REPAIR_MAX = 3;
-// Ta'mirlash maskani (healRate > 0 bo'lgan bino): har HEAL_PERIOD tikda eng yaqin HEAL_MAX_TARGETS ta birlikni davolaydi.
+// Ta'mirlash maskani (healRate > 0 bo'lgan bino): har HEAL_PERIOD tikda eng yaqin healTargets ta birlikni davolaydi.
 const HEAL_PERIOD = 10;
-const HEAL_MAX_TARGETS = 4;
 // Passiv tiklanish: REGEN_DELAY tik zarar olmagan birlik har 20 tikda maxHp * REGEN_PERMILLE / 1000 (kamida 1) tiklaydi.
 const REGEN_DELAY = 200;
 const REGEN_PERMILLE = 5;
@@ -533,8 +532,9 @@ export class World implements WorldView {
       if (e.building) {
         if (e.built >= e.d.buildTime) {
           inc[e.team] += e.d.income;
+          // Yangilangan bino o'z asos binolari o'rnida ham hisoblanadi (factory_land_t3 'factory_land' talabini qondiradi)
           const m = cc[e.team];
-          m.set(e.defId, (m.get(e.defId) ?? 0) + 1);
+          for (let d: EntityDef | undefined = e.d; d; d = d.upgradeFrom ? DEFS[d.upgradeFrom] : undefined) m.set(d.id, (m.get(d.id) ?? 0) + 1);
         }
       } else uc[e.team]++;
     }
@@ -686,11 +686,15 @@ export class World implements WorldView {
         const count = c.count | 0;
         if (count > 0) {
           if (!this.isUnlocked(d.id, team)) return;
-          const maxQ = upgrade ? 1 : MAX_QUEUE;
-          for (let i = 0; i < Math.min(count, MAX_QUEUE); i++) {
+          // Yangilanish: binoda bittadan (navbatda boshqa narsalar bo'lishi mumkin — masalan shtabda quruvchilar)
+          const hasUpgrade = (f: SimEntity): boolean => f.queue.some((q) => DEFS[q.defId]?.category === 'building');
+          for (let i = 0; i < Math.min(upgrade ? 1 : count, MAX_QUEUE); i++) {
             let best: SimEntity | null = null;
-            for (const f of facs) if (!best || f.queue.length < best.queue.length) best = f;
-            if (!best || best.queue.length >= maxQ) break;
+            for (const f of facs) {
+              if (upgrade && hasUpgrade(f)) continue;
+              if (!best || f.queue.length < best.queue.length) best = f;
+            }
+            if (!best || best.queue.length >= MAX_QUEUE) break;
             best.queue.push({ defId: d.id, progress: 0, paid: 0 });
           }
         } else if (count < 0) {
@@ -940,7 +944,8 @@ export class World implements WorldView {
     f.d = d;
     f.built = d.buildTime;
     f.hp = Math.max(1, d.hp - Math.max(0, lost));
-    f.queue.length = 0; // yangi ta'rif boshqa narsa ishlab chiqarmaydi (to'langan kredit yo'q)
+    // Navbatdagi qolganlar hali to'lanmagan: yangi ta'rif qura oladiganlarini saqlaymiz (masalan shtabdagi quruvchilar)
+    f.queue = f.queue.filter((q) => d.builds.includes(q.defId));
     this.dirty = true;
     this.ev.push({ type: 'built', id: f.id, team: f.team, defId: d.id });
   }
@@ -1596,15 +1601,15 @@ export class World implements WorldView {
           if (u.hp >= u.d.hp) continue;
           const d = dist(b.x, b.y, u.x, u.y) - u.d.radius;
           if (d > R) continue;
-          // eng yaqinlar, teng bo'lsa kichik id (qo'shish-saralash: HEAL_MAX_TARGETS kichik)
+          // eng yaqinlar, teng bo'lsa kichik id (qo'shish-saralash: healTargets kichik)
           let j = cand.length;
           while (j > 0 && (cd[j - 1] > d || (cd[j - 1] === d && cand[j - 1].id > u.id))) j--;
-          if (j >= HEAL_MAX_TARGETS) continue;
+          if (j >= b.d.healTargets) continue;
           cand.splice(j, 0, u);
           cd.splice(j, 0, d);
-          if (cand.length > HEAL_MAX_TARGETS) {
-            cand.length = HEAL_MAX_TARGETS;
-            cd.length = HEAL_MAX_TARGETS;
+          if (cand.length > b.d.healTargets) {
+            cand.length = b.d.healTargets;
+            cd.length = b.d.healTargets;
           }
         }
         const ids: number[] = [];

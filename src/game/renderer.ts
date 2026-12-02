@@ -529,6 +529,9 @@ export class Renderer implements RendererApi {
             fx.beam(mx, my, x2, y2, e.team, true);
             fx.muzzle(mx, my, 6, teamPal(e.team).light);
             fx.spark(x2, y2, 3, 0xffd0f0);
+          } else if (e.kind === 'flame') {
+            fx.muzzle(mx, my, 3.5, 0xffb050);
+            fx.flame(mx, my, x2, y2);
           } else if (e.kind === 'bullet') {
             fx.beam(mx, my, x2, y2, e.team, false);
             fx.muzzle(mx, my, 2.8);
@@ -841,6 +844,14 @@ export class Renderer implements RendererApi {
           g.circle(x, y, r).fill(0xffe8b0);
           break;
         }
+        case 'flame': {
+          const fl = 0.75 + 0.25 * Math.sin(this.time * 40 + p.id * 1.7);
+          g.moveTo(x - ux * 7, y - uy * 7).lineTo(x, y).stroke({ width: 3.2 * fl, color: 0xff7a2a, alpha: 0.45 });
+          g.circle(x, y, 3.4 * fl).fill({ color: 0xff9a3a, alpha: 0.55 });
+          g.circle(x, y, 1.8 * fl).fill({ color: 0xffe9a0, alpha: 0.9 });
+          if ((this.frame + p.id) % 4 === 0) this.fx.fire(x, y, 3);
+          break;
+        }
         case 'laser':
           g.moveTo(x - ux * 8, y - uy * 8).lineTo(x, y).stroke({ width: 2.5, color: teamPal(p.team).light });
           break;
@@ -1144,14 +1155,13 @@ export class Renderer implements RendererApi {
     }
   }
 
-  /** Ta'mirlash radiusi: bino chetidan healRange (yumaloq burchakli kvadrat). */
+  /** Ta'mirlash radiusi: sim bilan bir xil — markazdan (healRange + radius) doira. */
   private drawHealRange(cx: number, cy: number, def: EntityDef, lw: number, col = HEAL_COL): void {
     if (def.healRange <= 0) return;
     const g = this.ov;
-    const h = (def.size * TILE_PX) / 2;
-    const R = def.healRange * MP;
-    g.roundRect(cx - h - R, cy - h - R, (h + R) * 2, (h + R) * 2, R).fill({ color: col, alpha: 0.035 });
-    g.roundRect(cx - h - R, cy - h - R, (h + R) * 2, (h + R) * 2, R).stroke({ width: lw, color: col, alpha: 0.32 });
+    const R = (def.healRange + def.radius) * MP;
+    g.circle(cx, cy, R).fill({ color: col, alpha: 0.035 });
+    g.circle(cx, cy, R).stroke({ width: lw, color: col, alpha: 0.32 });
   }
 
   private drawGhost(world: WorldView, team: number): void {

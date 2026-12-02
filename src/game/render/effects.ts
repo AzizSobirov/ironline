@@ -91,6 +91,25 @@ export class Effects {
     this.part(PK.Fire, x + (Math.random() - 0.5) * size, y + (Math.random() - 0.5) * size, (Math.random() - 0.5) * 5, -10, 0.35 + Math.random() * 0.2, size * 0.6, Math.random() < 0.5 ? 0xff8a3a : 0xffc04a);
   }
 
+  /** Olov oqimi: (x1,y1) dan (x2,y2) ga uchuvchi bir nechta olov zarrasi + biroz tutun. Arzon. */
+  flame(x1: number, y1: number, x2: number, y2: number): void {
+    if (this.parts.length > MAX_PARTICLES * 0.85) return;
+    const dx = x2 - x1, dy = y2 - y1;
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len;
+    const n = this.parts.length > MAX_PARTICLES * 0.6 ? 2 : 4;
+    for (let i = 0; i < n; i++) {
+      const t = 0.08 + Math.random() * 0.5;
+      const sp = len * (0.9 + Math.random() * 0.8);
+      const j = (Math.random() - 0.5) * 0.35;
+      const vx = (ux - uy * j) * sp, vy = (uy + ux * j) * sp;
+      const r = Math.random();
+      const col = r < 0.35 ? 0xffe27a : r < 0.75 ? 0xffa23a : 0xff6a2a;
+      this.part(PK.Fire, x1 + dx * t, y1 + dy * t, vx, vy, 0.22 + Math.random() * 0.16, 2.2 + t * 5 + Math.random() * 1.5, col);
+    }
+    if (Math.random() < 0.3) this.smoke(x2 + (Math.random() - 0.5) * 6, y2 + (Math.random() - 0.5) * 6, 3 + Math.random() * 2, true);
+  }
+
   trail(x: number, y: number): void {
     if (this.parts.length > MAX_PARTICLES * 0.8) return;
     this.part(PK.Trail, x, y, 0, 0, 0.45, 1.8, 0xcfcfcf);

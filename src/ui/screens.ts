@@ -3,8 +3,10 @@ import { MAPS, drawPreview } from './maps';
 import type { AiLevel, GameSetup } from '../sim/types';
 import { getDef } from '../sim/defs';
 import { fmtNum, fmtTime, h } from './dom';
-import { FPS_CAPS, saveSettings, type Quality, type Settings } from './settings';
+import { FPS_MODES, saveSettings, type Quality, type Settings } from './settings';
 import type { Stats } from './stats';
+import { UI_ICONS } from './icons';
+import { fullscreenSupported, isFullscreen, onFullscreenChange, toggleFullscreen } from './fullscreen';
 import { buildLobby, type LobbyUi, type LobbyView } from './lobby';
 import type { LobbyConfig } from '../net/protocol';
 
@@ -96,6 +98,90 @@ export function field(label: string, control: HTMLElement, hint?: string): HTMLE
   return h('div', { class: 'field' }, h('div', { class: 'field-label' }, label), control, hint ? h('div', { class: 'field-hint' }, hint) : null);
 }
 
+export interface MapPicker {
+  el: HTMLElement;
+  /** O'yinchilar soni o'zgardi — boshlang'ich joylarni qayta chizish. */
+  setPlayers(n: number): void;
+}
+
+/** Xarita tanlash: katta preview (nomi, o'lchami, tavsifi) + ixcham xaritalar to'ri. */
+export function mapPicker(initial: number, players: number, onPick: (idx: number) => void): MapPicker {
+  let cur = Math.max(0, Math.min(MAPS.length - 1, initial));
+  let n = players;
+  const big = h('canvas', { class: 'map-big', width: 560, height: 400, 'aria-hidden': 'true' }) as HTMLCanvasElement;
+  const name = h('h3', { class: 'map-big-name' });
+  const size = h('span', { class: 'map-big-size mono' });
+  const desc = h('p', { class: 'map-big-desc' });
+  const grid = h('div', { class: 'map-grid', role: 'radiogroup', 'aria-label': 'Xarita' });
+  const cards: HTMLButtonElement[] = [];
+  const thumbs: HTMLCanvasElement[] = [];
+
+  const sync = (): void => {
+    const m = MAPS[cur];
+    cards.forEach((b, i) => {
+      const on = i === cur;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+    drawPreview(big, m, n);
+    name.textContent = m.name;
+    size.textContent = `${m.w}×${m.h}`;
+    desc.textContent = m.desc;
+  };
+  const drawThumbs = (): void => MAPS.forEach((m, i) => drawPreview(thumbs[i], m, n));
+
+  MAPS.forEach((m, i) => {
+    const cv = h('canvas', { class: 'map-thumb', width: 112, height: 80 }) as HTMLCanvasElement;
+    const b = h(
+      'button',
+      { class: 'map-card', type: 'button', role: 'radio', 'aria-checked': 'false', 'aria-label': `${m.name}, ${m.w}×${m.h}` },
+      cv,
+      h('span', { class: 'map-name' }, m.name),
+    );
+    b.addEventListener('click', () => {
+      if (i === cur) return;
+      cur = i;
+      sync();
+      onPick(i);
+    });
+    b.addEventListener('keydown', (e) => {
+      const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+      if (!d) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const j = (i + d + MAPS.length) % MAPS.length;
+      cards[j].focus();
+      cards[j].click();
+    });
+    cards.push(b);
+    thumbs.push(cv);
+    grid.append(b);
+  });
+  drawThumbs();
+  sync();
+
+  const el = h(
+    'div',
+    { class: 'map-picker' },
+    h(
+      'figure',
+      { class: 'map-preview' },
+      h('div', { class: 'map-big-frame' }, big),
+      h('figcaption', { class: 'map-big-meta' }, h('div', { class: 'map-big-head' }, name, size), desc),
+    ),
+    grid,
+  );
+  return {
+    el,
+    setPlayers(v: number): void {
+      if (v === n) return;
+      n = v;
+      drawThumbs();
+      sync();
+    },
+  };
+}
+
 export class Screens {
   readonly root: HTMLElement;
   current: ScreenName | null = null;
@@ -166,6 +252,16 @@ export class Screens {
 
   /** Menyu ochiq bo'lganda klaviatura. true = ishlatildi. */
   key(e: KeyboardEvent): boolean {
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && (this.current === 'menu' || this.current === 'pause')) {
+      const list = Array.from(this.root.querySelectorAll<HTMLButtonElement>('.menu-nav > button, .stack > button'));
+      if (!list.length) return false;
+      const i = list.indexOf(document.activeElement as HTMLButtonElement);
+      const d = e.key === 'ArrowDown' ? 1 : -1;
+      const j = i < 0 ? (d > 0 ? 0 : list.length - 1) : (i + d + list.length) % list.length;
+      list[j].focus();
+      e.preventDefault();
+      return true;
+    }
     if (e.key !== 'Escape') return false;
     switch (this.current) {
       case 'pause':
@@ -203,6 +299,13 @@ export class Screens {
   // ------------------------------------------------------------------- ekranlar
 
   private menu(): HTMLElement {
+    const item = (label: string, desc: string, onclick: () => void, primary = false): HTMLButtonElement =>
+      h(
+        'button',
+        { class: primary ? 'menu-item primary' : 'menu-item', type: 'button', 'data-autofocus': primary, onclick },
+        h('span', { class: 'mi-label' }, label),
+        h('span', { class: 'mi-desc' }, desc),
+      );
     return h(
       'div',
       { class: 'menu' },
@@ -210,26 +313,65 @@ export class Screens {
         'div',
         { class: 'menu-brand' },
         h('h1', { class: 'title' }, GAME_TITLE),
-        h('div', { class: 'hazard', 'aria-hidden': 'true' }),
-        h('p', { class: 'subtitle' }, 'Real vaqtli strategiya. Baza quring, resurs yig\'ing, frontni ushlab turing.'),
+        h(
+          'div',
+          { class: 'brand-row' },
+          h('span', { class: 'hazard', 'aria-hidden': 'true' }),
+          h('p', { class: 'subtitle' }, "Real vaqtli strategiya. Baza quring, resurs yig'ing, frontni ushlab turing."),
+        ),
       ),
       h(
         'nav',
         { class: 'menu-nav', 'aria-label': 'Bosh menyu' },
-        h('button', { class: 'btn btn-primary btn-lg', type: 'button', 'data-autofocus': true, onclick: () => this.show('setup') }, "Yangi o'yin"),
-        h('button', { class: 'btn btn-lg', type: 'button', onclick: () => this.show('lobby') }, "Tarmoq o'yini"),
-        h('button', { class: 'btn btn-lg', type: 'button', onclick: () => this.show('help') }, "Qo'llanma"),
-        h('button', { class: 'btn btn-lg', type: 'button', onclick: () => this.show('settings') }, 'Sozlamalar'),
+        item("Yangi o'yin", 'AI raqiblarga qarshi', () => this.show('setup'), true),
+        item("Tarmoq o'yini", 'Mahalliy tarmoqdagi xonalar', () => this.show('lobby')),
+        item("Qo'llanma", 'Boshqaruv va o\'yin asoslari', () => this.show('help')),
+        item('Sozlamalar', 'Ovoz, grafika, kamera', () => this.show('settings')),
       ),
-      h('p', { class: 'menu-foot mono' }, 'v0.3 · skirmish · LAN'),
+      fullscreenSupported() ? this.fsButton() : null,
+      h(
+        'footer',
+        { class: 'menu-foot' },
+        h('span', { class: 'menu-keys', 'aria-hidden': 'true' }, h('kbd', null, '↑'), h('kbd', null, '↓'), ' tanlash', h('kbd', null, 'Enter'), ' ochish'),
+        h('span', { class: 'menu-ver mono' }, 'v0.3'),
+      ),
     );
+  }
+
+  /** Menyuning o'ng yuqori burchagidagi to'liq ekran tugmasi (telefonda brauzer panelini yashirish uchun). */
+  private fsButton(): HTMLButtonElement {
+    const label = (on: boolean): string => (on ? "To'liq ekrandan chiqish" : "To'liq ekran");
+    const b = h(
+      'button',
+      { class: 'menu-fs', type: 'button', 'aria-label': label(isFullscreen()), title: label(isFullscreen()), onclick: () => void toggleFullscreen() },
+      h('span', { class: 'menu-fs-ic', html: isFullscreen() ? UI_ICONS.fullscreenExit : UI_ICONS.fullscreen }),
+      h('span', { class: 'menu-fs-label' }, label(isFullscreen())),
+    );
+    // menyu har safar qayta quriladi — tugma DOM'dan chiqqach tinglovchi o'chadi
+    onFullscreenChange((on) => {
+      if (!b.isConnected) return false;
+      b.firstElementChild!.innerHTML = on ? UI_ICONS.fullscreenExit : UI_ICONS.fullscreen;
+      b.lastElementChild!.textContent = label(on);
+      b.setAttribute('aria-label', label(on));
+      b.title = label(on);
+      return true;
+    });
+    return b;
   }
 
   private setupScreen(): HTMLElement {
     const s = this.setup;
     const oppRows = h('div', { class: 'opp-rows' });
     const renderOpps = (): void => {
-      oppRows.replaceChildren();
+      oppRows.replaceChildren(
+        h(
+          'div',
+          { class: 'opp-row opp-you' },
+          h('span', { class: 'opp-swatch', 'data-team': '0', 'aria-hidden': 'true' }),
+          h('span', { class: 'opp-name' }, 'Siz'),
+          h('span', { class: 'opp-note' }, "Ko'k jamoa"),
+        ),
+      );
       for (let i = 0; i < s.opponents; i++) {
         oppRows.append(
           h(
@@ -244,38 +386,12 @@ export class Screens {
     };
     renderOpps();
 
-    // Xarita tanlash: kartalar preview bilan (o'yinchilar soniga qarab boshlang'ich joylar)
-    const mapGrid = h('div', { class: 'map-grid', role: 'radiogroup', 'aria-label': 'Xarita' });
-    const mapInfo = h('p', { class: 'map-info' });
-    const renderMaps = (): void => {
-      mapGrid.replaceChildren();
-      for (const m of MAPS) {
-        const cv = h('canvas', { class: 'map-thumb', width: 168, height: 120 }) as HTMLCanvasElement;
-        drawPreview(cv, m, s.opponents + 1);
-        const on = m.id === s.mapId;
-        mapGrid.append(
-          h(
-            'button',
-            {
-              class: `map-card${on ? ' on' : ''}`,
-              type: 'button',
-              role: 'radio',
-              'aria-checked': on ? 'true' : 'false',
-              onclick: () => {
-                s.mapId = m.id;
-                renderMaps();
-              },
-            },
-            cv,
-            h('span', { class: 'map-name' }, m.name),
-            h('span', { class: 'map-size mono' }, `${m.w}×${m.h}`),
-          ),
-        );
-      }
-      const cur = MAPS.find((m) => m.id === s.mapId) ?? MAPS[0];
-      mapInfo.textContent = cur.desc;
-    };
-    renderMaps();
+    // Xarita: katta preview + ixcham to'r (o'yinchilar soniga qarab boshlang'ich joylar)
+    const picker = mapPicker(
+      Math.max(0, MAPS.findIndex((m) => m.id === s.mapId)),
+      s.opponents + 1,
+      (i) => (s.mapId = MAPS[i].id),
+    );
 
     const start = (): void => {
       const players: GameSetup['players'] = [{ team: 0, ai: null }];
@@ -286,45 +402,53 @@ export class Screens {
 
     return h(
       'div',
-      { class: 'panel-screen' },
+      { class: 'panel-screen panel-setup' },
       h('h2', { class: 'screen-title' }, "Yangi o'yin"),
-      field(
-        'Raqiblar soni',
-        segmented(
-          'Raqiblar soni',
-          [1, 2, 3].map((n) => ({ id: n, label: String(n) })),
-          s.opponents,
-          (v) => {
-            s.opponents = v;
-            renderOpps();
-            renderMaps();
-          },
+      h(
+        'div',
+        { class: 'setup-cols' },
+        h(
+          'div',
+          { class: 'setup-left' },
+          field(
+            'Raqiblar soni',
+            segmented(
+              'Raqiblar soni',
+              [1, 2, 3].map((n) => ({ id: n, label: String(n) })),
+              s.opponents,
+              (v) => {
+                s.opponents = v;
+                renderOpps();
+                picker.setPlayers(v + 1);
+              },
+            ),
+          ),
+          field('Ishtirokchilar va daraja', oppRows),
+          field(
+            "Boshlang'ich kredit",
+            segmented(
+              "Boshlang'ich kredit",
+              CREDITS.map((c) => ({ id: c, label: fmtNum(c) })),
+              s.credits,
+              (v) => (s.credits = v),
+            ),
+          ),
+          field(
+            'Tuman',
+            segmented(
+              'Urush tumani',
+              [
+                { id: 'on', label: 'Yoqilgan' },
+                { id: 'off', label: "O'chirilgan" },
+              ],
+              s.fog ? 'on' : 'off',
+              (v) => (s.fog = v === 'on'),
+            ),
+            "Yoqilganda faqat o'z qo'shinlaringiz ko'rgan joylar ochiladi.",
+          ),
         ),
+        h('div', { class: 'setup-right' }, field('Xarita', picker.el)),
       ),
-      field('Raqiblar darajasi', oppRows),
-      field(
-        "Boshlang'ich kredit",
-        segmented(
-          "Boshlang'ich kredit",
-          CREDITS.map((c) => ({ id: c, label: fmtNum(c) })),
-          s.credits,
-          (v) => (s.credits = v),
-        ),
-      ),
-      field(
-        'Tuman',
-        segmented(
-          'Urush tumani',
-          [
-            { id: 'on', label: 'Yoqilgan' },
-            { id: 'off', label: "O'chirilgan" },
-          ],
-          s.fog ? 'on' : 'off',
-          (v) => (s.fog = v === 'on'),
-        ),
-        "Yoqilganda faqat o'z qo'shinlaringiz ko'rgan joylar ochiladi.",
-      ),
-      field('Xarita', h('div', null, mapGrid, mapInfo)),
       h(
         'div',
         { class: 'screen-actions' },
@@ -416,13 +540,13 @@ export class Screens {
         h(
           'div',
           { class: 'toggle-row' },
-          h('span', null, 'FPS chegarasi'),
+          h('span', { title: "Avto: o'yinda faol bo'lsangiz 120 gacha (batareyada 60), jang paytida 60, tinch paytda 30 — qizish va GPU yukini kamaytiradi" }, 'Kadr chastotasi (FPS)'),
           segmented<number>(
             'FPS chegarasi',
-            FPS_CAPS.map((f) => ({ id: f, label: f ? String(f) : 'Max' })),
-            st.fpsCap,
+            FPS_MODES.map((f) => ({ id: f, label: f < 0 ? 'Avto' : String(f) })),
+            st.fpsMode,
             (v) => {
-              st.fpsCap = v;
+              st.fpsMode = v;
               changed();
             },
           ),
@@ -449,9 +573,12 @@ export class Screens {
     ];
     const touch: [string, string][] = [
       ['Tap', 'Tanlash yoki tanlanganlarga buyruq'],
-      ['Uzoq bosish', 'Hujum-yurish / kontekst buyrug\'i'],
-      ['Bir barmoq', 'Kamerani surish ("Ramka" yoqilsa — tanlash)'],
+      ['Ikki marta tap', 'Ekrandagi shu turdagi hamma birliklar'],
+      ['Ushlab turib sudrash', 'Ramka bilan bir nechta birlikni tanlash (tebranishdan keyin suring)'],
+      ['Ushlab turib qo\'yish', 'Hujum-yurish buyrug\'i'],
+      ['Bir barmoq', 'Kamerani surish'],
       ['Ikki barmoq', 'Zoom'],
+      ['"Armiya" tugmasi', 'Ekrandagi jangovar birliklar; ikki marta — butun armiya'],
     ];
     const basics: [string, string][] = [
       ['Ekstraktor T2', `Ekstraktorni tanlab yaxshilang (U): daromad ${getDef('extractor').income} → ${getDef('extractor_t2').income}/s, zirh qalinroq`],

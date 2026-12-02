@@ -1,9 +1,9 @@
 // LAN lobbi ekrani: serverga ulanish formasi -> xonalar ro'yxati -> xona ichida o'yin sozlamalari (xost) yoki kutish (mehmon).
 // Forma inputlari bir marta yaratiladi — updateLobby har kelganda faqat ro'yxat / xona qismi qayta chiziladi.
-import { MAPS, drawPreview } from './maps';
+import { MAPS } from './maps';
 import type { AiLevel } from '../sim/types';
 import { fmtNum, h } from './dom';
-import { CREDITS, LEVELS, field, segmented, type ScreenHandlers } from './screens';
+import { CREDITS, LEVELS, field, mapPicker, segmented, type ScreenHandlers } from './screens';
 import { MAX_PLAYERS, ROOM_NAME_MAX, type LobbyConfig, type RoomInfo, type ServerMsg } from '../net/protocol';
 
 export interface LobbyView {
@@ -289,57 +289,46 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
 
     const parts: HTMLElement[] = [];
     if (view.error) parts.push(h('p', { class: 'net-error', role: 'alert' }, view.error));
-    parts.push(field(`O'yinchilar (${total}/${MAX_PLAYERS})`, rows));
+    const playersField = field(`O'yinchilar (${total}/${MAX_PLAYERS})`, rows);
 
     if (isHost) {
+      const picker = mapPicker(cfg.mapIndex, Math.max(1, total), (idx) => {
+        if (idx !== cfg.mapIndex) sendConfig({ ...cfg, mapIndex: idx });
+      });
       parts.push(
-        field(
-          "Boshlang'ich kredit",
-          segmented(
-            "Boshlang'ich kredit",
-            CREDITS.map((c) => ({ id: c, label: fmtNum(c) })),
-            cfg.startCredits,
-            (v) => sendConfig({ ...cfg, startCredits: v }),
+        h(
+          'div',
+          { class: 'setup-cols' },
+          h(
+            'div',
+            { class: 'setup-left' },
+            playersField,
+            field(
+              "Boshlang'ich kredit",
+              segmented(
+                "Boshlang'ich kredit",
+                CREDITS.map((c) => ({ id: c, label: fmtNum(c) })),
+                cfg.startCredits,
+                (v) => sendConfig({ ...cfg, startCredits: v }),
+              ),
+            ),
+            field(
+              'Tuman',
+              segmented(
+                'Urush tumani',
+                [
+                  { id: 'on', label: 'Yoqilgan' },
+                  { id: 'off', label: "O'chirilgan" },
+                ],
+                cfg.fog ? 'on' : 'off',
+                (v) => sendConfig({ ...cfg, fog: v === 'on' }),
+              ),
+              "Yoqilganda faqat o'z qo'shinlaringiz ko'rgan joylar ochiladi.",
+            ),
           ),
-        ),
-        field(
-          'Tuman',
-          segmented(
-            'Urush tumani',
-            [
-              { id: 'on', label: 'Yoqilgan' },
-              { id: 'off', label: "O'chirilgan" },
-            ],
-            cfg.fog ? 'on' : 'off',
-            (v) => sendConfig({ ...cfg, fog: v === 'on' }),
-          ),
-          "Yoqilganda faqat o'z qo'shinlaringiz ko'rgan joylar ochiladi.",
+          h('div', { class: 'setup-right' }, field('Xarita', picker.el)),
         ),
       );
-      const grid = h('div', { class: 'map-grid', role: 'radiogroup', 'aria-label': 'Xarita' });
-      MAPS.forEach((m, idx) => {
-        const cv = h('canvas', { class: 'map-thumb', width: 168, height: 120 }) as HTMLCanvasElement;
-        drawPreview(cv, m, Math.max(1, total));
-        const on = idx === cfg.mapIndex;
-        grid.append(
-          h(
-            'button',
-            {
-              class: `map-card${on ? ' on' : ''}`,
-              type: 'button',
-              role: 'radio',
-              'aria-checked': on ? 'true' : 'false',
-              onclick: () => {
-                if (idx !== cfg.mapIndex) sendConfig({ ...cfg, mapIndex: idx });
-              },
-            },
-            cv,
-            h('span', { class: 'map-name' }, m.name),
-            h('span', { class: 'map-size mono' }, `${m.w}×${m.h}`),
-          ),
-        );
-      });
-      parts.push(field('Xarita', h('div', null, grid, h('p', { class: 'map-info' }, map.desc))));
     } else {
       const info: [string, string][] = [
         ['Xarita', `${map.name} · ${map.w}×${map.h}`],
@@ -348,6 +337,7 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
         ['AI raqiblar', String(cfg.ai.length)],
       ];
       parts.push(
+        playersField,
         h('dl', { class: 'stats' }, ...info.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
         h('p', { class: 'lobby-wait', role: 'status' }, lob.inGame ? "O'yin allaqachon davom etmoqda…" : "Xost o'yinni boshlashini kutyapmiz…"),
       );
@@ -393,6 +383,7 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
     roomsView.hidden = next !== 'rooms';
     room.hidden = next !== 'room';
     title.textContent = next === 'room' && v.lobby ? `Xona: ${v.lobby.roomName}` : next === 'rooms' ? 'Xonalar' : "Tarmoq o'yini";
+    el.classList.toggle('panel-setup', next === 'room' && !!v.lobby && v.lobby.hostId === v.myId);
 
     const connecting = v.status === 'connecting';
     connectBtn.disabled = connecting;

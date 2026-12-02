@@ -10,6 +10,7 @@ import { Controller } from './ui/controller';
 import { LOCAL_TEAM, setLocalTeam, type GameCtx } from './ui/ctx';
 import { NetClient, loadRejoinToken, saveRejoinToken } from './net/client';
 import { Lockstep } from './net/lockstep';
+import { BackgroundClock } from './net/bgclock';
 import { buildNetSetup, defaultLobbyConfig } from './net/setup';
 import { HASH_EVERY, INPUT_DELAY, REJOIN_GRACE_MS, type LobbyConfig, type TurnRecord } from './net/protocol';
 import type { LobbyView } from './ui/lobby';
@@ -18,7 +19,9 @@ import { AiChatter } from './ui/aichat';
 import { isTypingTarget } from './ui/dom';
 import { Hud } from './ui/hud';
 import { GAME_TITLE, Screens, type GameOptions } from './ui/screens';
-import { loadSettings, qualityResolution } from './ui/settings';
+import { FPS_AUTO, loadSettings, qualityResolution } from './ui/settings';
+import { FpsGovernor } from './game/fpsgov';
+import { MAPS } from './ui/maps';
 import { GameAudio } from './game/audio';
 import { Stats } from './ui/stats';
 
@@ -51,6 +54,7 @@ async function main(): Promise<void> {
   let speedIdx = 0;
   let stats = new Stats(LOCAL_TEAM);
   const selection = new Set<number>();
+  const fpsGov = new FpsGovernor();
 
   // ---- tarmoq (LAN) holati
   let net: NetClient | null = null;
@@ -241,6 +245,7 @@ async function main(): Promise<void> {
     world = null;
     selection.clear();
     screens.show('menu');
+    startDemo();
   }
 
   function endGame(victory: boolean): void {
@@ -328,6 +333,7 @@ async function main(): Promise<void> {
       lock = new Lockstep((m) => n.send(m), team);
       newGame(s, opts);
       lock.begin();
+      syncBgClock();
       sys(`Tarmoq o'yini boshlandi. Siz — ${nameOf.get(team) ?? "o'yinchi"}. Chat: Enter`);
     };
     n.onRejoin = (m) => {
@@ -340,6 +346,7 @@ async function main(): Promise<void> {
       lock.begin(m.fromTick);
       newGame(m.setup, m.opts);
       fastForward(m.fromTick, m.history);
+      syncBgClock();
     };
     n.onTurn = (tick, cmds) => lock?.onTurn(tick, cmds);
     n.onChat = (m) => chat.add({ name: m.name, team: m.team, text: m.text, kind: m.id === 0 ? 'system' : 'player' });
@@ -416,6 +423,7 @@ async function main(): Promise<void> {
     world = null;
     selection.clear();
     setLocalTeam(0);
+    startDemo();
     screens.show('lobby');
   }
 
@@ -476,6 +484,12 @@ async function main(): Promise<void> {
     if (!lock) queue = [];
     if (cmds.length) cmdLog.set(t, cmds);
     const events = w.step(cmds);
+    // Avto FPS uchun: jang hodisalari yoki harakatlanayotgan ob'ekt bormi
+    if (events.length) fpsGov.sceneActivity();
+    else for (const e of w.entities) if (e.x !== e.px || e.y !== e.py) {
+      fpsGov.sceneActivity();
+      break;
+    }
     if (lock) lock.afterStep(t, t % HASH_EVERY === 0 ? w.hash() : 0);
     for (const l of chatter.onTick(w, events)) chat.add(l);
     renderer.addEvents(events);
@@ -504,6 +518,59 @@ async function main(): Promise<void> {
   }
 
   // -------------------------------------------------------------- o'yin sikli
+  // ---- menyu fonidagi jonli jang (AI'lar o'zaro): faqat ko'rinish uchun, ovozsiz, tumansiz
+  let demo: World | null = null;
+  let demoAcc = 0;
+  let demoT = 0;
+  let demoSeed = (Date.now() & 0xffff) + 1; // menyu demosi lockstep'ga kirmaydi — tasodifiy seed mumkin
+  function startDemo(): void {
+    const m = MAPS[demoSeed % MAPS.length];
+    demoSeed = (demoSeed * 1103515245 + 12345) & 0x7fffffff;
+    demo = World.create({
+      seed: m.seed,
+      players: [
+        { team: 0, ai: 'hard' },
+        { team: 1, ai: 'hard' },
+        { team: 2, ai: 'normal' },
+        { team: 3, ai: 'normal' },
+      ],
+      startCredits: 5000,
+      mapW: m.w,
+      mapH: m.h,
+    });
+    // Jang tezroq boshlansin: bir oz oldinga o'tkazib yuboramiz
+    for (let i = 0; i < 20 * 90; i++) demo.step([]);
+    demoAcc = 0;
+    renderer.setWorld(demo);
+    renderer.setFog(false, 0);
+    renderer.cam.zoom = window.innerWidth < 800 ? 0.8 : 1.15;
+  }
+  function demoFrame(dt: number): void {
+    const d = demo;
+    if (!d) return;
+    demoAcc += dt;
+    let n = 0;
+    while (demoAcc >= TICK_MS && n < 4) {
+      demoAcc -= TICK_MS;
+      d.step([]);
+      n++;
+    }
+    if (demoAcc > TICK_MS * 4) demoAcc = 0;
+    if (d.winner >= 0 || d.tick > 20 * 60 * 25) {
+      startDemo();
+      return;
+    }
+    // Kamera xarita bo'ylab sekin "suzadi" (Lissajous yo'li)
+    demoT += dt / 1000;
+    const cam = renderer.cam;
+    const W = d.map.w * TILE_PX, H = d.map.h * TILE_PX;
+    cam.cx = W / 2 + Math.sin(demoT * 0.045) * W * 0.32;
+    cam.cy = H / 2 + Math.sin(demoT * 0.031 + 1.3) * H * 0.3;
+    cam.clamp();
+    fpsGov.sceneActivity();
+    renderer.update(d, Math.min(1, demoAcc / TICK_MS), new Set(), -1, dt);
+  }
+
   // ---- ishlash ko'rsatkichlari: kadr boshidan render tugashigacha (CPU vaqti), FPS, ping
   let frameStart = 0;
   let perfFrames = 0;
@@ -529,11 +596,18 @@ async function main(): Promise<void> {
     frameStart = performance.now();
     // Kadr chegarasi: o'yinda — sozlamadagi FPS; menyu/pauza (statik ekran) — 30
     const active = state === 'playing' || (!!lock && state !== 'menu');
-    const cap = active ? settings.fpsCap : 30;
+    if (active) fpsGov.camera(renderer.cam.cx, renderer.cam.cy, renderer.cam.zoom);
+    const auto = settings.fpsMode === FPS_AUTO;
+    const govCap = auto ? fpsGov.frame(frameStart) : 0;
+    const cap = !active ? 30 : auto ? govCap : settings.fpsMode;
     if (ticker.maxFPS !== cap) ticker.maxFPS = cap;
     const dt = Math.min(ticker.deltaMS, 250);
     const w = world;
-    if (!w) return;
+    if (!w) {
+      if (state === 'menu') demoFrame(dt);
+      return;
+    }
+    demo = null;
 
     let simDt = 0;
     if (lock && state !== 'menu' && !catchingUp) {
@@ -580,7 +654,8 @@ async function main(): Promise<void> {
   });
 
   // Tarmoq o'yinida tab fonda bo'lsa rAF to'xtaydi — boshqalar bizni kutib qolmasligi uchun taymer bilan davom etamiz
-  setInterval(() => {
+  // (oddiy setInterval fonda soniyasiga 1 marta ishlaydi — boshqa o'yinchilar qotib qolardi; worker soati sekinlashmaydi)
+  const bgClock = new BackgroundClock(TICK_MS, () => {
     const w = world;
     if (!document.hidden || !lock || !w || state === 'menu' || catchingUp) return;
     for (let i = 0; i < 40 && lock && lock.canStep(w.tick); i++) {
@@ -588,7 +663,13 @@ async function main(): Promise<void> {
       const me = w.players[LOCAL_TEAM];
       if (state !== 'ended' && ((me && !me.alive) || w.winner >= 0)) endGame(w.winner === LOCAL_TEAM || (w.winner < 0 && !!me?.alive));
     }
-  }, TICK_MS);
+  });
+  const syncBgClock = (): void => {
+    if (document.hidden && lock) bgClock.start();
+    else bgClock.stop();
+  };
+  document.addEventListener('visibilitychange', syncBgClock);
+  setInterval(syncBgClock, 1000); // o'yin fonda boshlanib qolsa ham (lock keyin paydo bo'ladi)
 
   // Debug uchun konsolga ochamiz
   (window as unknown as { __rts: unknown }).__rts = {
@@ -631,6 +712,7 @@ async function main(): Promise<void> {
   };
 
   screens.show('menu');
+  startDemo();
 }
 
 main().catch((e) => {
