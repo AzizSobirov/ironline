@@ -1,4 +1,4 @@
-/* Temir Front — UI stillari. Harbiy-sanoat uslubi: to'q slanets panellar, aniq chegaralar,
+/* Ironline — UI stillari. Harbiy-sanoat uslubi: to'q slanets panellar, aniq chegaralar,
    bitta urg'u rangi (signal sarig'i), kredit va sonlar uchun monospace. */
 
 :root {
@@ -741,3 +741,41 @@ kbd {
 .map-info { margin: 8px 0 0; font-size: 12px; color: var(--muted); min-height: 1.4em; }
 @media (max-width: 560px) { .map-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .help-sec + .help-sec { margin-top: 18px; }
+
+/* ------------------------------------------------------------------ LAN lobbi */
+.opp-swatch[data-team='0'] { background: var(--team0); }
+.opp-swatch[data-team='1'] { background: var(--team1); }
+.btn:disabled, .btn:disabled:hover { opacity: 0.45; cursor: default; transform: none; background: var(--panel-2); border-color: var(--line-2); }
+.btn-primary:disabled, .btn-primary:disabled:hover { background: var(--accent); border-color: var(--accent); }
+.input:disabled { opacity: 0.6; }
+.net-error { margin: 0 0 4px; padding: 8px 10px; border: 1px solid rgba(224, 87, 77, 0.5); border-radius: var(--r); color: var(--danger); font-size: 12px; }
+.lobby .input { width: 100%; }
+.lobby-you { color: var(--muted); font-size: 12px; }
+.lobby-badge { padding: 1px 6px; border: 1px solid var(--accent); border-radius: var(--r); color: var(--accent); font-size: 10px; }
+.lobby-wait { margin: 14px 0 0; color: var(--muted); font-size: 13px; }
+.room-list { display: flex; flex-direction: column; gap: 6px; max-height: 280px; overflow-y: auto; scrollbar-color: var(--line-2) transparent; }
+.room-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto auto auto;
+  align-items: center; gap: 12px;
+  padding: 6px 6px 6px 10px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel-2);
+}
+.room-row.off .room-name, .room-row.off .room-host { color: var(--muted); }
+.room-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.room-host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; max-width: 14ch; }
+.room-count { color: #c3ccd5; font-size: 12px; }
+.room-badge { padding: 1px 6px; border: 1px solid var(--line-2); border-radius: var(--r); color: var(--muted); font-size: 10px; }
+.room-badge.in-game { border-color: var(--accent); color: var(--accent); }
+.room-empty { margin: 0; padding: 14px 10px; border: 1px dashed var(--line-2); border-radius: var(--r); color: var(--muted); font-size: 13px; text-align: center; }
+.room-create { display: flex; gap: 8px; }
+.lobby .room-create .input { flex: 1; min-width: 0; }
+@media (max-width: 640px) { .room-host { display: none; } .room-row { grid-template-columns: minmax(0, 1fr) auto auto auto; } }
+
+/* ------------------------------------------------------------------ ishlash ko'rsatkichlari (FPS · ms · ping) */
+.tb-perf { gap: 10px; font-size: 12px; color: var(--muted); }
+.tb-perf .perf-val { color: var(--text); font-variant-numeric: tabular-nums; }
+.tb-perf[data-fps='warn'] .perf-item:first-child .perf-val { color: #f2c84b; }
+.tb-perf[data-fps='bad'] .perf-item:first-child .perf-val { color: #ff5a4a; }
+.tb-perf .perf-item[data-q='ok'] .perf-val { color: #5fd36a; }
+.tb-perf .perf-item[data-q='warn'] .perf-val { color: #f2c84b; }
+.tb-perf .perf-item[data-q='bad'] .perf-val { color: #ff5a4a; }
+@media (max-width: 760px) { .tb-perf .perf-item:nth-child(2) { display: none; } }

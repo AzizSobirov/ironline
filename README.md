@@ -1,4 +1,4 @@
-# Temir Front — RTS (PixiJS + deterministik sim)
+# Ironline — RTS (PixiJS + deterministik sim)
 
 ```
 npm install
@@ -35,3 +35,25 @@ Capacitor (Android), Vue lobby, resurs/qurilish, minimap, fog of war, relay serv
 - **O'ng tugma:** tanlovni bekor qilish; sudrash — kamerani surish. O'rta tugma ham suradi.
 - **G'ildirak:** zoom; trackpad: ikki barmoq — surish, pinch — zoom. O'qlar va ekran cheti ham suradi.
 - **Tugmalar:** A hujum-yurish, S to'xtat, P patrul, G qo'riqla, Del×2 o'zini portlatish, Ctrl/Alt+1..9 guruh, 1..9 guruhni tanlash, Space — oxirgi hujum joyi, Esc — bekor / pauza.
+
+## LAN multiplayer (2–4 o'yinchi)
+
+Xost kompyuterda (bitta Wi-Fi/tarmoqda):
+
+```bash
+npm run server          # relay server, port 8787 (LAN manzillarini chiqaradi)
+npm run dev -- --host   # o'yin boshqa kompyuterlarga ham ochiladi
+```
+
+Boshqalar brauzerda `http://<xost-IP>:5173` ni ochadi → **Tarmoq o'yini** → server manzili = xost IP → **Ulanish**.
+Ulangach xonalar ro'yxati chiqadi: **Xona yaratish** (yaratuvchi xost bo'ladi) yoki mavjud xonaga **Qo'shilish**.
+Bitta serverda bir vaqtda bir nechta xona (16 tagacha) o'ynashi mumkin. Xost xarita, kredit, tuman va AI raqiblarni tanlab **Boshlash** ni bosadi.
+
+**Qayta qo'shilish:** o'yin davomida aloqa uzilsa, o'yin avtomatik qayta ulanadi va o'yinchi o'z jamoasiga qaytadi
+(server buyruqlar tarixini yuboradi, o'yin tez qayta o'ynab yetib oladi). Sahifa yopilib qayta ochilsa ham:
+**Tarmoq o'yini → Ulanish** — o'sha o'yinga qaytasiz. Hamma uzilib qolsa ham o'yin serverda 3 daqiqa saqlanadi.
+**Chiqish/Menyu** tugmasi bilan ataylab chiqqan o'yinchi qaytib kira olmaydi.
+
+- Chat: o'yinda `Enter` (yuborish), `Esc` (yopish). Xabarlar yuqori chap burchakda chiqadi. AI raqiblar ham vaqti-vaqti bilan yozadi.
+- Sinxronlash: deterministik lockstep (150 ms kirish kechikishi), har 20 tikda hash tekshiriladi.
+- Tarmoq o'yinida tezlik va pauza o'chirilgan (menyu ochilsa ham o'yin davom etadi).

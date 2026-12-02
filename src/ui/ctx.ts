@@ -4,7 +4,11 @@ import type { Command, WorldView } from '../sim/types';
 import type { Settings } from './settings';
 
 /** Mahalliy o'yinchi jamoasi. */
-export const LOCAL_TEAM = 0;
+export let LOCAL_TEAM = 0;
+/** Multiplayer: server bergan jamoa. ES modul "live binding" — barcha importlar yangi qiymatni ko'radi. */
+export function setLocalTeam(team: number): void {
+  LOCAL_TEAM = team;
+}
 
 /** Jamoa ranglari (minimap, belgilar) — render/palette.ts TEAM_MAIN bilan bir xil tartib. */
 export const TEAM_CSS = ['#4aa3ff', '#ff5a4a', '#5fd36a', '#f2c84b'];

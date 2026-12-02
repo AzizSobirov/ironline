@@ -19,6 +19,22 @@ export interface Settings {
   muted: boolean;
   /** Fon shamoli (juda past ovozli muhit). */
   ambient: boolean;
+  /** Grafika sifati: render o'lchami (Retina'da GPU yukini keskin kamaytiradi). */
+  quality: Quality;
+  /** Kadrlar chastotasi chegarasi (0 = cheklovsiz, ekran chastotasi). */
+  fpsCap: number;
+  /** Yuqori panelda FPS, kadr vaqti va ping. */
+  showPerf: boolean;
+}
+
+export type Quality = 'low' | 'medium' | 'high';
+export const FPS_CAPS = [30, 60, 0];
+
+/** Sifat -> render resolution (devicePixelRatio bilan cheklanadi). */
+export function qualityResolution(q: Quality): number {
+  const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+  const max = q === 'low' ? 1 : q === 'medium' ? 1.5 : 2;
+  return Math.min(dpr, max);
 }
 
 const KEY = 'temir-front.settings.v1';
@@ -33,6 +49,9 @@ const DEFAULTS: Settings = {
   uiVolume: 0.8,
   muted: false,
   ambient: false,
+  quality: 'medium',
+  fpsCap: 60,
+  showPerf: true,
 };
 
 /** Son maydonini 0..1 oralig'iga keltirish (buzilgan localStorage qiymatlari uchun). */
@@ -50,6 +69,9 @@ export function loadSettings(): Settings {
       s.uiVolume = vol(s.uiVolume, DEFAULTS.uiVolume);
       s.muted = s.muted === true;
       s.ambient = s.ambient === true;
+      if (s.quality !== 'low' && s.quality !== 'medium' && s.quality !== 'high') s.quality = DEFAULTS.quality;
+      if (!FPS_CAPS.includes(s.fpsCap)) s.fpsCap = DEFAULTS.fpsCap;
+      s.showPerf = s.showPerf !== false;
       return s;
     }
   } catch {

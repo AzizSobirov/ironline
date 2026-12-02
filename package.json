@@ -7,12 +7,16 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "headless": "tsx src/sim/headless.ts"
+    "headless": "tsx src/sim/headless.ts",
+    "server": "tsx server/relay.ts"
   },
   "dependencies": {
-    "pixi.js": "^8.23.0"
+    "pixi.js": "^8.23.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",

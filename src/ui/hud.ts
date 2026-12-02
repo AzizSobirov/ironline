@@ -36,6 +36,17 @@ export class Hud {
   private unitsBox: HTMLElement;
   private time: HTMLElement;
   private speedBtn: HTMLButtonElement;
+  private perfFps = h('span', { class: 'perf-val' }, '–');
+  private perfMs = h('span', { class: 'perf-val' }, '–');
+  private perfPing = h('span', { class: 'perf-val' }, '–');
+  private perfPingBox = h('span', { class: 'perf-item', hidden: true }, 'Ping ', this.perfPing);
+  private perfBox = h(
+    'div',
+    { class: 'tb-stat tb-perf mono', title: 'Kadrlar/soniya · bitta kadrga ketgan vaqt · serverga ping' },
+    h('span', { class: 'perf-item' }, this.perfFps, ' FPS'),
+    h('span', { class: 'perf-item' }, this.perfMs, ' ms'),
+    this.perfPingBox,
+  );
   private sidebar: HTMLElement;
   private drawerBtn: HTMLButtonElement;
   private modeChip: HTMLElement;
@@ -86,6 +97,7 @@ export class Hud {
       h(
         'div',
         { class: 'tb-right' },
+        this.perfBox,
         this.speedBtn,
         h('button', { class: 'tb-btn', type: 'button', 'aria-label': 'Pauza (Esc)', title: 'Pauza (Esc)', html: UI_ICONS.pause, onclick: handlers.pause }),
         this.drawerBtn,
@@ -177,6 +189,20 @@ export class Hud {
     this.setDrawer(false);
     this.lastProducedToast = -1e9;
     this.dirty = true;
+  }
+
+  /** Yuqori paneldagi ishlash ko'rsatkichlari. ping < 0 — yashiriladi (yolg'iz o'yin). */
+  setPerf(show: boolean, fps: number, ms: number, ping: number): void {
+    this.perfBox.hidden = !show;
+    if (!show) return;
+    this.perfFps.textContent = String(Math.round(fps));
+    this.perfMs.textContent = ms.toFixed(1);
+    this.perfBox.dataset.fps = fps < 25 ? 'bad' : fps < 45 ? 'warn' : 'ok';
+    this.perfPingBox.hidden = ping < 0;
+    if (ping >= 0) {
+      this.perfPing.textContent = `${Math.round(ping)} ms`;
+      this.perfPingBox.dataset.q = ping > 150 ? 'bad' : ping > 60 ? 'warn' : 'ok';
+    }
   }
 
   setSpeed(n: number): void {

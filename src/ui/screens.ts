@@ -3,12 +3,14 @@ import { MAPS, drawPreview } from './maps';
 import type { AiLevel, GameSetup } from '../sim/types';
 import { getDef } from '../sim/defs';
 import { fmtNum, fmtTime, h } from './dom';
-import { saveSettings, type Settings } from './settings';
+import { FPS_CAPS, saveSettings, type Quality, type Settings } from './settings';
 import type { Stats } from './stats';
+import { buildLobby, type LobbyUi, type LobbyView } from './lobby';
+import type { LobbyConfig } from '../net/protocol';
 
-export const GAME_TITLE = 'Temir Front';
+export const GAME_TITLE = 'Ironline';
 
-export type ScreenName = 'menu' | 'setup' | 'settings' | 'help' | 'pause' | 'end';
+export type ScreenName = 'menu' | 'setup' | 'settings' | 'help' | 'pause' | 'end' | 'lobby';
 
 /** Sim'ga kirmaydigan UI sozlamalari (replay/tekshiruvga ta'sir qilmaydi). */
 export interface GameOptions {
@@ -23,6 +25,20 @@ export interface ScreenHandlers {
   toMenu(): void;
   verify(): { ok: boolean; ticks: number; ms: number };
   settingsChanged(): void;
+  /** LAN: serverga ulanish; natija updateLobby orqali keladi. */
+  netConnect(addr: string, name: string): void;
+  /** LAN: xost sozlamalarni o'zgartirdi. */
+  netConfig(config: LobbyConfig): void;
+  /** LAN: xost "Boshlash"ni bosdi. */
+  netStart(): void;
+  /** LAN: uzilish va bosh menyuga qaytish. */
+  netLeave(): void;
+  /** LAN: yangi xona yaratish (bo'sh nom = server standart nom qo'yadi). */
+  netCreateRoom(name: string): void;
+  /** LAN: lobby holatidagi xonaga qo'shilish. */
+  netJoinRoom(roomId: number): void;
+  /** LAN: joriy xonadan chiqish, xonalar ro'yxatiga qaytish (ulanish saqlanadi). */
+  netLeaveRoom(): void;
 }
 
 export interface EndInfo {
@@ -31,16 +47,16 @@ export interface EndInfo {
   stats: Stats;
 }
 
-const LEVELS: { id: AiLevel; label: string }[] = [
+export const LEVELS: { id: AiLevel; label: string }[] = [
   { id: 'easy', label: 'Oson' },
   { id: 'normal', label: "O'rta" },
   { id: 'hard', label: 'Qiyin' },
 ];
-const CREDITS = [1000, 2000, 5000];
+export const CREDITS = [1000, 2000, 5000];
 
 
 /** Segmentli tanlov (radio guruh semantikasi bilan). */
-function segmented<T extends string | number>(
+export function segmented<T extends string | number>(
   label: string,
   options: { id: T; label: string }[],
   value: T,
@@ -76,7 +92,7 @@ function segmented<T extends string | number>(
   return box;
 }
 
-function field(label: string, control: HTMLElement, hint?: string): HTMLElement {
+export function field(label: string, control: HTMLElement, hint?: string): HTMLElement {
   return h('div', { class: 'field' }, h('div', { class: 'field-label' }, label), control, hint ? h('div', { class: 'field-hint' }, hint) : null);
 }
 
@@ -86,6 +102,8 @@ export class Screens {
   private back: ScreenName = 'menu';
   private setup = { opponents: 1, levels: ['normal', 'normal', 'normal'] as AiLevel[], credits: 2000, mapId: MAPS[0].id, fog: true };
   private verifyLine: HTMLElement | null = null;
+  private lobbyView: LobbyView = { status: 'idle', myId: -1, rooms: [], lobby: null };
+  private lobbyUi: LobbyUi | null = null;
 
   constructor(
     private handlers: ScreenHandlers,
@@ -100,6 +118,7 @@ export class Screens {
 
   hide(): void {
     this.current = null;
+    this.lobbyUi = null;
     this.root.hidden = true;
     this.root.replaceChildren();
   }
@@ -107,6 +126,7 @@ export class Screens {
   show(name: ScreenName, end?: EndInfo): void {
     if (name === 'settings' || name === 'help') this.back = this.current === 'pause' ? 'pause' : 'menu';
     this.current = name;
+    if (name !== 'lobby') this.lobbyUi = null;
     this.root.hidden = false;
     const fromMenu = (name === 'settings' || name === 'help') && this.back === 'menu';
     this.root.className = `screens screens-${name}${fromMenu ? ' from-menu' : ''}`;
@@ -130,8 +150,16 @@ export class Screens {
       case 'end':
         panel = this.endScreen(end!);
         break;
+      case 'lobby':
+        this.lobbyUi = buildLobby(this.lobbyView, this.handlers, () => this.leaveLobby());
+        panel = this.lobbyUi.el;
+        break;
     }
     this.root.replaceChildren(panel);
+    if (this.lobbyUi) {
+      this.lobbyUi.focus();
+      return;
+    }
     const first = panel.querySelector<HTMLElement>('[data-autofocus]') ?? panel.querySelector<HTMLElement>('button');
     first?.focus({ preventScroll: true });
   }
@@ -146,12 +174,30 @@ export class Screens {
       case 'setup':
         this.show('menu');
         return true;
+      case 'lobby':
+        // Xonada: xonalar ro'yxatiga; ro'yxatda yoki formada: uzilib menyuga
+        if (this.lobbyView.status === 'connected' && this.lobbyView.lobby) this.handlers.netLeaveRoom();
+        else this.leaveLobby();
+        return true;
       case 'settings':
       case 'help':
         this.show(this.back);
         return true;
     }
     return false;
+  }
+
+  /** LAN lobbi holatini saqlaydi; lobbi ekrani ochiq bo'lsa yangilaydi (inputlar saqlanadi). */
+  updateLobby(view: LobbyView): void {
+    this.lobbyView = view;
+    if (this.current === 'lobby') this.lobbyUi?.update(view);
+  }
+
+  /** Lobbidan chiqish: ulanish (yoki ulanish urinishi) bo'lsa uziladi, so'ng bosh menyu. */
+  private leaveLobby(): void {
+    const s = this.lobbyView.status;
+    if (s === 'connected' || s === 'connecting') this.handlers.netLeave();
+    if (this.current === 'lobby') this.show('menu');
   }
 
   // ------------------------------------------------------------------- ekranlar
@@ -171,10 +217,11 @@ export class Screens {
         'nav',
         { class: 'menu-nav', 'aria-label': 'Bosh menyu' },
         h('button', { class: 'btn btn-primary btn-lg', type: 'button', 'data-autofocus': true, onclick: () => this.show('setup') }, "Yangi o'yin"),
+        h('button', { class: 'btn btn-lg', type: 'button', onclick: () => this.show('lobby') }, "Tarmoq o'yini"),
         h('button', { class: 'btn btn-lg', type: 'button', onclick: () => this.show('help') }, "Qo'llanma"),
         h('button', { class: 'btn btn-lg', type: 'button', onclick: () => this.show('settings') }, 'Sozlamalar'),
       ),
-      h('p', { class: 'menu-foot mono' }, 'v0.2 · skirmish'),
+      h('p', { class: 'menu-foot mono' }, 'v0.3 · skirmish · LAN'),
     );
   }
 
@@ -348,6 +395,39 @@ export class Screens {
         vol('Interfeys ovozi', () => st.uiVolume, (v) => (st.uiVolume = v)),
         toggle("Ovozni o'chirish", () => st.muted, (v) => (st.muted = v)),
         toggle('Fon shamoli', () => st.ambient, (v) => (st.ambient = v)),
+        h(
+          'div',
+          { class: 'toggle-row' },
+          h('span', null, 'Grafika sifati'),
+          segmented<Quality>(
+            'Grafika sifati',
+            [
+              { id: 'low', label: 'Past' },
+              { id: 'medium', label: "O'rta" },
+              { id: 'high', label: 'Yuqori' },
+            ],
+            st.quality,
+            (v) => {
+              st.quality = v;
+              changed();
+            },
+          ),
+        ),
+        h(
+          'div',
+          { class: 'toggle-row' },
+          h('span', null, 'FPS chegarasi'),
+          segmented<number>(
+            'FPS chegarasi',
+            FPS_CAPS.map((f) => ({ id: f, label: f ? String(f) : 'Max' })),
+            st.fpsCap,
+            (v) => {
+              st.fpsCap = v;
+              changed();
+            },
+          ),
+        ),
+        toggle("FPS va ping'ni ko'rsatish", () => st.showPerf, (v) => (st.showPerf = v)),
       ),
       h('div', { class: 'screen-actions' }, h('button', { class: 'btn btn-primary', type: 'button', 'data-autofocus': true, onclick: () => this.show(this.back) }, 'Orqaga')),
     );

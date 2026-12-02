@@ -152,20 +152,32 @@ export class Renderer implements RendererApi {
     app.stage.addChild(this.worldLayer, this.screenOv);
   }
 
-  static async create(host: HTMLElement): Promise<Renderer> {
+  /**
+   * resolution — render o'lchami (sozlamalardagi sifat). MSAA faqat oddiy (1x) ekranlarda:
+   * Retina'da piksellar shundoq ham mayda, MSAA esa GPU yukini bir necha barobar oshiradi.
+   */
+  static async create(host: HTMLElement, resolution: number): Promise<Renderer> {
     const app = new Application();
     await app.init({
       resizeTo: window,
       background: '#0d1218',
-      antialias: true,
-      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      antialias: (window.devicePixelRatio || 1) < 1.5,
+      resolution,
       autoDensity: true,
+      powerPreference: 'high-performance',
     });
     host.appendChild(app.canvas);
     const r = new Renderer(app);
     r.cam.resize(app.screen.width, app.screen.height);
     app.renderer.on('resize', (w: number, h: number) => r.cam.resize(w, h));
     return r;
+  }
+
+  /** Sifat o'zgarganda render o'lchamini darhol yangilaydi. */
+  setResolution(resolution: number): void {
+    const r = this.app.renderer;
+    if (Math.abs(r.resolution - resolution) < 0.01) return;
+    r.resize(r.screen.width, r.screen.height, resolution);
   }
 
   // ------------------------------------------------------------------ dunyo

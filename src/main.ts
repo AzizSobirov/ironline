@@ -1,16 +1,24 @@
 // Kirish nuqtasi: o'yin sikli (50 ms qat'iy tik + interpolyatsiya), sessiya hayoti, UI ulanishi.
 import './ui/style.css';
+import { UPDATE_PRIORITY } from 'pixi.js';
 import { Input } from './game/input';
 import { TILE_PX } from './game/camera';
 import { Renderer } from './game/renderer';
 import { TICK_MS, World } from './sim/world';
 import type { Command, GameSetup, TeamCommand } from './sim/types';
 import { Controller } from './ui/controller';
-import { LOCAL_TEAM, type GameCtx } from './ui/ctx';
+import { LOCAL_TEAM, setLocalTeam, type GameCtx } from './ui/ctx';
+import { NetClient, loadRejoinToken, saveRejoinToken } from './net/client';
+import { Lockstep } from './net/lockstep';
+import { buildNetSetup, defaultLobbyConfig } from './net/setup';
+import { HASH_EVERY, INPUT_DELAY, REJOIN_GRACE_MS, type LobbyConfig, type TurnRecord } from './net/protocol';
+import type { LobbyView } from './ui/lobby';
+import { Chat } from './ui/chat';
+import { AiChatter } from './ui/aichat';
 import { isTypingTarget } from './ui/dom';
 import { Hud } from './ui/hud';
 import { GAME_TITLE, Screens, type GameOptions } from './ui/screens';
-import { loadSettings } from './ui/settings';
+import { loadSettings, qualityResolution } from './ui/settings';
 import { GameAudio } from './game/audio';
 import { Stats } from './ui/stats';
 
@@ -23,8 +31,8 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 
 async function main(): Promise<void> {
   document.title = GAME_TITLE;
-  const renderer = await Renderer.create($('game'));
   const settings = loadSettings();
+  const renderer = await Renderer.create($('game'), qualityResolution(settings.quality));
   const audio = new GameAudio(settings);
   // Brauzer ovozni faqat foydalanuvchi harakatidan keyin ruxsat beradi
   const unlockAudio = (): void => audio.unlock();
@@ -44,7 +52,19 @@ async function main(): Promise<void> {
   let stats = new Stats(LOCAL_TEAM);
   const selection = new Set<number>();
 
-  const alpha = (): number => (state === 'playing' ? Math.min(1, acc / TICK_MS) : 1);
+  // ---- tarmoq (LAN) holati
+  let net: NetClient | null = null;
+  let lock: Lockstep | null = null;
+  let lobbyView: LobbyView = { status: 'idle', myId: 0, rooms: [], lobby: null };
+  let netAddr = '';
+  let netName = '';
+  let catchingUp = false; // qayta qo'shilishda tarixni qayta o'ynayapmiz
+  const RECONNECT_FOR_MS = REJOIN_GRACE_MS - 10000;
+  let lobbyConfig: LobbyConfig = defaultLobbyConfig();
+  const nameOf = new Map<number, string>(); // jamoa -> o'yinchi ismi (tarmoq o'yini)
+  let chatter = new AiChatter(0);
+
+  const alpha = (): number => (state === 'playing' || (lock && state !== 'menu') ? Math.min(1, acc / TICK_MS) : 1);
 
   // UI modullari uchun kontekst (world faqat o'yin davomida so'raladi)
   const ctx: GameCtx = {
@@ -56,8 +76,10 @@ async function main(): Promise<void> {
     inspectId: 0,
     settings,
     submit(cmd: Command) {
-      // Tarmoq qo'shilganda: serverga yuboriladi, tik raqami bilan qaytib keladi
-      if (state === 'playing') queue.push({ team: LOCAL_TEAM, cmd });
+      // Tarmoqda: lockstep buferiga (server tik raqami bilan hammaga qaytaradi)
+      if (state !== 'playing') return;
+      if (lock) lock.submit(cmd);
+      else queue.push({ team: LOCAL_TEAM, cmd });
     },
     alpha,
     toast: (text, kind, key, cooldown) => hud.toasts.show(text, kind, key, cooldown),
@@ -73,6 +95,10 @@ async function main(): Promise<void> {
   const hud = new Hud(ctx, ctrl, input, {
     pause: () => pause(),
     cycleSpeed: () => {
+      if (net) {
+        hud.toasts.show("Tarmoq o'yinida tezlik o'zgarmaydi", 'info', 'net-speed', 2000);
+        return;
+      }
       speedIdx = (speedIdx + 1) % SPEEDS.length;
       hud.setSpeed(SPEEDS[speedIdx]);
     },
@@ -82,12 +108,35 @@ async function main(): Promise<void> {
       start: (s, o) => newGame(s, o),
       resume: () => resume(),
       restart: () => {
-        if (setup) newGame(setup, options);
+        if (net) toMenu();
+        else if (setup) newGame(setup, options);
       },
       toMenu: () => toMenu(),
+      netConnect: (addr, name) => netConnect(addr, name),
+      netConfig: (c) => {
+        lobbyConfig = c;
+        net?.sendConfig(c);
+      },
+      netStart: () => {
+        const l = net?.lobby;
+        if (!net || !l || !net.isHost) return;
+        const { setup: s, opts } = buildNetSetup(l.config ?? lobbyConfig, l.players);
+        net.sendStart(s, opts);
+      },
+      netLeave: () => {
+        netClose();
+        screens.show('menu');
+      },
+      netCreateRoom: (name) => net?.createRoom(name),
+      netJoinRoom: (id) => net?.joinRoom(id),
+      netLeaveRoom: () => {
+        net?.leaveRoom();
+        setLobby({ lobby: null, error: undefined });
+      },
       verify: () => verify(),
       settingsChanged: () => {
         audio.applySettings(settings);
+        renderer.setResolution(qualityResolution(settings.quality));
         hud.markDirty();
       },
     },
@@ -95,10 +144,32 @@ async function main(): Promise<void> {
   );
   $('app').append(hud.root, screens.root);
 
+  // ---- chat (yuqori chap burchak)
+  const chat = new Chat({
+    send: (text) => {
+      if (net) {
+        net.sendChat(text);
+        return;
+      }
+      chat.add({ name: playerName(), team: LOCAL_TEAM, text, kind: 'player' });
+      if (world) for (const l of chatter.reply(world, text)) chat.add(l);
+    },
+  });
+  hud.root.append(chat.root);
+
+  function playerName(): string {
+    try {
+      return localStorage.getItem('rts-net-name') || 'Siz';
+    } catch {
+      return 'Siz';
+    }
+  }
+
   // ---- klaviatura: menyu ochiq bo'lsa — menyuga, aks holda o'yin tezkor tugmalariga
   ctrl.callbacks.key = (e: KeyboardEvent): boolean => {
+    if (screens.open) return isTypingTarget(e.target) && e.key !== 'Escape' ? false : screens.key(e);
+    if ((state === 'playing' || state === 'ended') && chat.key(e)) return true;
     if (isTypingTarget(e.target)) return false;
-    if (screens.open) return screens.key(e);
     if (state !== 'playing') return false;
     // Fokus HUD tugmasida bo'lsa, Enter/Space tugmaning o'ziga tegishli
     if ((e.key === 'Enter' || e.key === ' ') && document.activeElement instanceof HTMLButtonElement) return false;
@@ -110,7 +181,10 @@ async function main(): Promise<void> {
   function newGame(s: GameSetup, o: GameOptions = options): void {
     setup = structuredClone(s);
     options = { ...o };
+    if (!lock) setLocalTeam(0);
     world = World.create(structuredClone(s));
+    chatter = new AiChatter(s.seed);
+    chat.clear();
     renderer.setWorld(world);
     renderer.setFog(options.fog, LOCAL_TEAM);
     queue = [];
@@ -140,6 +214,7 @@ async function main(): Promise<void> {
 
   function pause(): void {
     if (state !== 'playing') return;
+    // Tarmoq o'yinida sim to'xtamaydi (boshqalar kutib qolmasin) — faqat menyu ochiladi
     state = 'paused';
     input.enabled = false;
     input.reset();
@@ -157,6 +232,7 @@ async function main(): Promise<void> {
   }
 
   function toMenu(): void {
+    netClose();
     state = 'menu';
     input.enabled = false;
     input.reset();
@@ -178,6 +254,198 @@ async function main(): Promise<void> {
     screens.show('end', { victory, seconds: world!.tick / (1000 / TICK_MS), stats });
   }
 
+  // ------------------------------------------------------------------ tarmoq
+
+  /** Ataylab chiqish: xonadan chiqib, ulanishni yopadi (qayta qo'shilish tokeni bekor). */
+  function netClose(): void {
+    const n = net;
+    net = null;
+    lock = null;
+    catchingUp = false;
+    stopReconnect();
+    nameOf.clear();
+    setLocalTeam(0);
+    if (n) {
+      saveRejoinToken(netAddr, null);
+      n.close();
+    }
+    lobbyView = { status: 'idle', myId: 0, rooms: [], lobby: null };
+  }
+
+  function setLobby(v: Partial<LobbyView>): void {
+    lobbyView = { ...lobbyView, ...v };
+    screens.updateLobby(lobbyView);
+  }
+
+  const sys = (text: string): void => chat.add({ name: '', team: -1, text, kind: 'system' });
+  const inNetGame = (): boolean => !!lock && state !== 'menu';
+
+  async function netConnect(addr: string, name: string): Promise<void> {
+    if (net) netClose();
+    netAddr = addr;
+    netName = name;
+    setLobby({ status: 'connecting', error: undefined });
+    try {
+      wire(await NetClient.connect(addr, name, loadRejoinToken(addr)));
+    } catch (e) {
+      setLobby({ status: 'error', error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  function wire(n: NetClient): void {
+    net = n;
+    setLobby({ status: 'connected', myId: n.id, lobby: n.lobby, rooms: n.rooms, error: undefined });
+    n.onRooms = (rooms) => {
+      if (inNetGame()) {
+        // Qayta ulandik, lekin o'yin serverda yo'q (muddati o'tgan) — xonalar ro'yxatiga qaytamiz
+        saveRejoinToken(netAddr, null);
+        lock = null;
+        catchingUp = false;
+        hud.toasts.show("O'yin endi mavjud emas", 'danger', 'net-gone', 5000);
+        leaveGameView();
+        setLobby({ rooms, lobby: null, myId: n.id, error: "Qayta qo'shilib bo'lmadi: o'yin tugagan" });
+        return;
+      }
+      setLobby({ rooms, lobby: null });
+    };
+    n.onLobby = (l) => {
+      if (l.config && !n.isHost) lobbyConfig = l.config;
+      for (const p of l.players) nameOf.set(p.team, p.name);
+      if (!inNetGame()) setLobby({ lobby: l, error: undefined });
+    };
+    n.onStart = (s, opts, team, token) => {
+      saveRejoinToken(netAddr, token);
+      nameOf.clear();
+      for (const p of n.lobby?.players ?? []) nameOf.set(p.team, p.name);
+      setLocalTeam(team);
+      speedIdx = 0;
+      lock = new Lockstep((m) => n.send(m), team);
+      newGame(s, opts);
+      lock.begin();
+      sys(`Tarmoq o'yini boshlandi. Siz — ${nameOf.get(team) ?? "o'yinchi"}. Chat: Enter`);
+    };
+    n.onRejoin = (m) => {
+      saveRejoinToken(netAddr, m.token);
+      stopReconnect();
+      setLocalTeam(m.team);
+      speedIdx = 0;
+      // Turn'lar shu lockstep'ga to'planadi, qayta o'ynash tugagach davom etamiz
+      lock = new Lockstep((msg) => n.send(msg), m.team);
+      lock.begin(m.fromTick);
+      newGame(m.setup, m.opts);
+      fastForward(m.fromTick, m.history);
+    };
+    n.onTurn = (tick, cmds) => lock?.onTurn(tick, cmds);
+    n.onChat = (m) => chat.add({ name: m.name, team: m.team, text: m.text, kind: m.id === 0 ? 'system' : 'player' });
+    n.onLeft = () => {}; // server tizim xabarini (id 0) chatga o'zi yuboradi
+    n.onDesync = (tick) => {
+      hud.toasts.show(`Sinxronlash buzildi (tik ${tick})`, 'danger', 'desync', 5000);
+      sys(`Desync: tik ${tick}. O'yin holatlari farq qilmoqda.`);
+    };
+    n.onError = (msg) => {
+      if (inNetGame()) hud.toasts.show(msg, 'danger', 'net-err', 4000);
+      else setLobby({ error: msg });
+    };
+    n.onClose = () => {
+      if (net !== n) return;
+      net = null;
+      if (inNetGame()) {
+        // O'yin muzlaydi (turn kelmaydi), fon rejimida qayta ulanamiz
+        hud.toasts.show('Aloqa uzildi — qayta ulanmoqda…', 'danger', 'net-close', 4000);
+        sys('Server bilan aloqa uzildi. Qayta ulanmoqda…');
+        startReconnect();
+        return;
+      }
+      setLobby({ status: 'error', error: 'Server bilan aloqa uzildi', lobby: null, rooms: [] });
+      if (state === 'menu') screens.show('lobby');
+    };
+  }
+
+  // ---- avtomatik qayta ulanish (o'yin davomida)
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectUntil = 0;
+
+  function stopReconnect(): void {
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+
+  function startReconnect(): void {
+    stopReconnect();
+    reconnectUntil = Date.now() + RECONNECT_FOR_MS;
+    const attempt = async (): Promise<void> => {
+      reconnectTimer = null;
+      if (!inNetGame() || net) return;
+      const token = loadRejoinToken(netAddr);
+      if (!token) return giveUp();
+      try {
+        const n = await NetClient.connect(netAddr, netName, token, 4000);
+        if (!inNetGame()) {
+          n.close();
+          return;
+        }
+        wire(n); // server 'rejoin' (yoki o'yin yo'q bo'lsa 'rooms') yuboradi
+      } catch {
+        if (Date.now() > reconnectUntil) return giveUp();
+        hud.toasts.show('Qayta ulanmoqda…', 'warn', 'net-close', 2500);
+        reconnectTimer = setTimeout(attempt, 2000);
+      }
+    };
+    reconnectTimer = setTimeout(attempt, 1000);
+  }
+
+  function giveUp(): void {
+    lock = null;
+    leaveGameView();
+    setLobby({ status: 'error', error: "Serverga qayta ulanib bo'lmadi. Server ishlayotganini tekshirib, qayta ulaning — o'yinga qaytasiz.", lobby: null, rooms: [] });
+  }
+
+  /** O'yin ekranidan lobby ekraniga (ulanishni yopmasdan). */
+  function leaveGameView(): void {
+    state = 'menu';
+    input.enabled = false;
+    input.reset();
+    ctrl.cancelMode();
+    hud.show(false);
+    world = null;
+    selection.clear();
+    setLocalTeam(0);
+    screens.show('lobby');
+  }
+
+  /** Qayta qo'shilish: serverdagi tarix bo'yicha 0..fromTick-1 tiklarni tez qayta o'ynash (UI qotmasligi uchun bo'laklab). */
+  function fastForward(fromTick: number, history: TurnRecord[]): void {
+    const w = world;
+    if (!w) return;
+    const byTick = new Map<number, TeamCommand[]>();
+    for (const r of history) byTick.set(r.tick, r.cmds);
+    catchingUp = true;
+    const t0 = performance.now();
+    const chunk = (): void => {
+      if (world !== w || !catchingUp) return;
+      const until = performance.now() + 30;
+      while (w.tick < fromTick && performance.now() < until) {
+        const cmds = byTick.get(w.tick) ?? [];
+        if (cmds.length) cmdLog.set(w.tick, cmds);
+        const ev = w.step(cmds);
+        chatter.onTick(w, ev); // AI chat holati boshqalar bilan bir xil qolsin (xabarlar ko'rsatilmaydi)
+      }
+      if (w.tick < fromTick) {
+        hud.toasts.show(`O'yinga qaytilmoqda… ${Math.floor((w.tick / fromTick) * 100)}%`, 'info', 'rejoin', 1500);
+        setTimeout(chunk, 0);
+        return;
+      }
+      catchingUp = false;
+      acc = 0;
+      renderer.setWorld(w);
+      const me = w.players[LOCAL_TEAM];
+      hud.toasts.show(`O'yinga qaytdingiz (${Math.round(performance.now() - t0)} ms)`, 'ok', 'rejoin', 3000);
+      sys("O'yinga qaytdingiz");
+      if ((me && !me.alive) || w.winner >= 0) endGame(w.winner === LOCAL_TEAM || (w.winner < 0 && !!me?.alive));
+    };
+    chunk();
+  }
+
   /** Replay: boshidan, faqat buyruqlar jurnali bilan qayta o'ynab, hash'ni solishtiramiz. */
   function verify(): { ok: boolean; ticks: number; ms: number } {
     const t0 = performance.now();
@@ -197,10 +465,13 @@ async function main(): Promise<void> {
 
   /** Bitta sim tik. */
   function step(w: World): void {
-    const cmds = queue;
-    queue = [];
-    if (cmds.length) cmdLog.set(w.tick, cmds);
+    const t = w.tick;
+    const cmds = lock ? lock.take(t) : queue;
+    if (!lock) queue = [];
+    if (cmds.length) cmdLog.set(t, cmds);
     const events = w.step(cmds);
+    if (lock) lock.afterStep(t, t % HASH_EVERY === 0 ? w.hash() : 0);
+    for (const l of chatter.onTick(w, events)) chat.add(l);
     renderer.addEvents(events);
     audio.handleEvents(events, renderer.cam, LOCAL_TEAM, (x, y) => renderer.fog.pointVisible(x, y));
     stats.onEvents(w, events);
@@ -227,13 +498,56 @@ async function main(): Promise<void> {
   }
 
   // -------------------------------------------------------------- o'yin sikli
+  // ---- ishlash ko'rsatkichlari: kadr boshidan render tugashigacha (CPU vaqti), FPS, ping
+  let frameStart = 0;
+  let perfFrames = 0;
+  let perfWork = 0;
+  let perfT = performance.now();
+  renderer.app.ticker.add(
+    () => {
+      const now = performance.now();
+      perfWork += now - frameStart;
+      perfFrames++;
+      if (now - perfT >= 500) {
+        hud.setPerf(settings.showPerf, (perfFrames * 1000) / (now - perfT), perfWork / perfFrames, net ? net.ping : -1);
+        perfT = now;
+        perfFrames = 0;
+        perfWork = 0;
+      }
+    },
+    undefined,
+    UPDATE_PRIORITY.UTILITY, // Application render'idan (LOW) keyin
+  );
+
   renderer.app.ticker.add((ticker) => {
+    frameStart = performance.now();
+    // Kadr chegarasi: o'yinda — sozlamadagi FPS; menyu/pauza (statik ekran) — 30
+    const active = state === 'playing' || (!!lock && state !== 'menu');
+    const cap = active ? settings.fpsCap : 30;
+    if (ticker.maxFPS !== cap) ticker.maxFPS = cap;
     const dt = Math.min(ticker.deltaMS, 250);
     const w = world;
     if (!w) return;
 
     let simDt = 0;
-    if (state === 'playing') {
+    if (lock && state !== 'menu' && !catchingUp) {
+      // Lockstep: tikni faqat server navbati (turn) kelganda bajaramiz; orqada qolsak tezroq quvamiz
+      if (state === 'playing') input.tick(dt);
+      simDt = dt;
+      acc += dt;
+      let steps = 0;
+      while (steps < MAX_STEPS_PER_FRAME && lock && lock.canStep(w.tick) && (acc >= TICK_MS || lock.ahead > INPUT_DELAY + 1)) {
+        acc = Math.max(0, acc - TICK_MS);
+        steps++;
+        step(w);
+        const me = w.players[LOCAL_TEAM];
+        if (state !== 'ended' && ((me && !me.alive) || w.winner >= 0)) {
+          endGame(w.winner === LOCAL_TEAM || (w.winner < 0 && !!me?.alive));
+        }
+      }
+      // Navbat kelmagan bo'lsa (tarmoq kechikishi) — kutamiz, interpolyatsiya oshib ketmasin
+      if (lock && !lock.canStep(w.tick)) acc = Math.min(acc, TICK_MS);
+    } else if (state === 'playing') {
       input.tick(dt);
       const speed = SPEEDS[speedIdx];
       simDt = dt * speed;
@@ -254,9 +568,21 @@ async function main(): Promise<void> {
     }
 
     ctrl.frame();
+    chat.frame(dt);
     renderer.update(w, alpha(), selection, LOCAL_TEAM, simDt);
     hud.frame(dt);
   });
+
+  // Tarmoq o'yinida tab fonda bo'lsa rAF to'xtaydi — boshqalar bizni kutib qolmasligi uchun taymer bilan davom etamiz
+  setInterval(() => {
+    const w = world;
+    if (!document.hidden || !lock || !w || state === 'menu' || catchingUp) return;
+    for (let i = 0; i < 40 && lock && lock.canStep(w.tick); i++) {
+      step(w);
+      const me = w.players[LOCAL_TEAM];
+      if (state !== 'ended' && ((me && !me.alive) || w.winner >= 0)) endGame(w.winner === LOCAL_TEAM || (w.winner < 0 && !!me?.alive));
+    }
+  }, TICK_MS);
 
   // Debug uchun konsolga ochamiz
   (window as unknown as { __rts: unknown }).__rts = {
@@ -292,6 +618,10 @@ async function main(): Promise<void> {
       ),
     verify,
     ctrl,
+    renderer,
+    get net() {
+      return net;
+    },
   };
 
   screens.show('menu');
