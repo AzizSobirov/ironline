@@ -40,6 +40,8 @@ function script(w: World): Map<number, TeamCommand[]> {
   m.set(200, [{ team: 1, cmd: { type: 'attackMove', ids: tanks1, x: 40 * TILE, y: 30 * TILE } }]);
   m.set(400, [{ team: 0, cmd: { type: 'stop', ids: t0.slice(0, 2) } }]);
   m.set(600, [{ team: 0, cmd: { type: 'patrol', ids: t0.slice(2), x: 20 * TILE, y: 40 * TILE, queued: true } }]);
+  m.set(620, [{ team: 0, cmd: { type: 'patrol', ids: t0.slice(2), x: 30 * TILE, y: 45 * TILE, queued: true } }]);
+  m.set(700, [{ team: 0, cmd: { type: 'guard', ids: t0.slice(0, 1), targetId: hq0 } }]);
   return m;
 }
 
@@ -374,8 +376,11 @@ describe('jang', () => {
     expect(g.hp).toBe(DEFS.gunship.hp); // tank otmaydi
     expect(tank.targetId).toBe(0);
     // qiruvchi (faqat havo) yer birligiga hujum qila olmaydi
+    // (endi buyruq qabul qilinadi: otolmasa ham nishonga ergashadi — pastdagi 'buyruqlar' testlari)
     w.step([{ team: 0, cmd: { type: 'attack', ids: [inter.id], targetId: idsOf(w, 1, 'light_tank')[0] } }]);
-    expect(inter.order.type).toBe('idle');
+    expect(inter.order.type).toBe('attack');
+    expect(inter.targetId).toBe(0);
+    w.step([{ team: 0, cmd: { type: 'stop', ids: [inter.id] } }]);
     // zenit mashinasi vertolyotni uradi
     const aa = w.spawnUnit(0, 'aa_truck', (o.tx + 1) * TILE + 500, (o.ty - 2) * TILE + 500);
     for (let i = 0; i < 400 && w.entityById(g.id); i++) w.step([]);
@@ -534,6 +539,156 @@ describe("balans mexanikalari", () => {
     for (let i = 0; i < 200; i++) w.step([]);
     expect(u.hp).toBeGreaterThan(400);
     expect(u.hp).toBeLessThan(450);
+  });
+});
+
+/** (cx,cy) atrofida [x0..x1]x[y0..y1] (nisbiy tile) to'liq quruqlik bo'lgan markaz. */
+function openRect(w: World, x0: number, x1: number, y0: number, y1: number): { tx: number; ty: number } {
+  const m = w.map;
+  for (let r = 0; r < 25; r++)
+    for (let dy = -r; dy <= r; dy++)
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+        const cx = (m.w >> 1) + dx;
+        const cy = (m.h >> 1) + dy;
+        let ok = true;
+        for (let y = cy + y0; y <= cy + y1 && ok; y++)
+          for (let x = cx + x0; x <= cx + x1 && ok; x++) if (!m.passable('land', x, y)) ok = false;
+        if (ok) return { tx: cx, ty: cy };
+      }
+  throw new Error("ochiq joy yo'q");
+}
+
+const at = (t: number) => t * TILE + 500;
+
+describe('buyruqlar', () => {
+  it('patrul: 3 nuqtali aylanma marshrut, Shift nuqtani shu buyruqqa qo\'shadi', () => {
+    const w = World.create(HUMANS);
+    const o = openRect(w, -4, 4, -4, 4);
+    const u = w.spawnUnit(0, 'light_tank', at(o.tx - 3), at(o.ty - 3));
+    w.step([{ team: 0, cmd: { type: 'patrol', ids: [u.id], x: at(o.tx + 3), y: at(o.ty - 3) } }]);
+    w.step([{ team: 0, cmd: { type: 'patrol', ids: [u.id], x: at(o.tx + 3), y: at(o.ty + 3), queued: true } }]);
+    expect(u.order.type).toBe('patrol');
+    expect(u.orderQueue.length).toBe(0);
+    const ord = u.order as { type: 'patrol'; pts: { x: number; y: number }[]; i: number };
+    expect(ord.pts.length).toBe(3);
+    expect(ord.pts[0]).toEqual({ x: at(o.tx - 3), y: at(o.ty - 3) });
+    expect(ord.pts[1]).toEqual({ x: at(o.tx + 3), y: at(o.ty - 3) });
+    expect(ord.pts[2]).toEqual({ x: at(o.tx + 3), y: at(o.ty + 3) });
+    const seq: number[] = [];
+    for (let t = 0; t < 2500 && seq.length < 7; t++) {
+      w.step([]);
+      for (let k = 0; k < ord.pts.length; k++) {
+        const p = ord.pts[k];
+        if (Math.abs(u.x - p.x) <= 300 && Math.abs(u.y - p.y) <= 300 && seq[seq.length - 1] !== k) seq.push(k);
+      }
+    }
+    // boshlanish nuqtasidan chiqib: 1 -> 2 -> 0 -> 1 -> 2 -> 0
+    const s = seq[0] === 0 ? seq.slice(1) : seq;
+    expect(s.slice(0, 6)).toEqual([1, 2, 0, 1, 2, 0]);
+    expect(u.order.type).toBe('patrol');
+  });
+
+  it('patrul: oxirgi buyruq patrul bo\'lmasa, Shift yangi patrulni navbatga qo\'yadi (oldingi buyruq oxiridan)', () => {
+    const w = World.create(HUMANS);
+    const o = openRect(w, -4, 4, -4, 4);
+    const u = w.spawnUnit(0, 'light_tank', at(o.tx - 3), at(o.ty));
+    w.step([{ team: 0, cmd: { type: 'move', ids: [u.id], x: at(o.tx), y: at(o.ty) } }]);
+    w.step([{ team: 0, cmd: { type: 'patrol', ids: [u.id], x: at(o.tx + 3), y: at(o.ty), queued: true } }]);
+    expect(u.order.type).toBe('move');
+    expect(u.orderQueue.length).toBe(1);
+    const q = u.orderQueue[0] as { type: 'patrol'; pts: { x: number; y: number }[]; i: number };
+    expect(q.type).toBe('patrol');
+    expect(q.pts[0]).toEqual({ x: at(o.tx), y: at(o.ty) });
+    expect(q.i).toBe(1);
+    // patrulda dushman ko'rinsa jang qiladi
+    w.step([{ team: 0, cmd: { type: 'patrol', ids: [u.id], x: at(o.tx), y: at(o.ty + 3), queued: true } }]);
+    expect(u.orderQueue.length).toBe(1);
+    expect(q.pts.length).toBe(3);
+    // stop patrulni ham tozalaydi
+    w.step([{ team: 0, cmd: { type: 'stop', ids: [u.id] } }]);
+    expect(u.order.type).toBe('idle');
+    expect(u.orderQueue.length).toBe(0);
+  });
+
+  it('attack: otolmaydigan zenit mashinasi tanklar bilan birga yer nishoniga ergashadi', () => {
+    const w = World.create(HUMANS);
+    const o = openRect(w, -7, 7, -2, 2);
+    const t1 = w.spawnUnit(0, 'light_tank', at(o.tx - 6), at(o.ty - 1));
+    const t2 = w.spawnUnit(0, 'light_tank', at(o.tx - 6), at(o.ty + 1));
+    const aa = w.spawnUnit(0, 'aa_truck', at(o.tx - 7), at(o.ty));
+    const b = w.spawnUnit(1, 'heavy_tank', at(o.tx + 6), at(o.ty));
+    w.step([
+      { team: 1, cmd: { type: 'stance', ids: [b.id], stance: 'passive' } },
+      { team: 0, cmd: { type: 'attack', ids: [t1.id, t2.id, aa.id], targetId: b.id } },
+    ]);
+    expect(aa.order.type).toBe('attack');
+    expect(aa.targetId).toBe(0);
+    for (let i = 0; i < 250; i++) w.step([]);
+    expect(b.hp).toBeLessThan(DEFS.heavy_tank.hp);
+    expect(aa.order.type).toBe('attack');
+    const d = Math.hypot(aa.x - b.x, aa.y - b.y);
+    expect(d).toBeLessThan(4500);
+    expect(d).toBeGreaterThan(1500);
+    for (let i = 0; i < 1500 && w.entityById(b.id); i++) w.step([]);
+    expect(w.entityById(b.id)).toBeUndefined();
+    w.step([]);
+    expect(aa.order.type).toBe('idle');
+  });
+
+  it('stop: turret majburiy nishonni tashlaydi, zavod navbati saqlanadi', () => {
+    const w = World.create(HUMANS);
+    const o = openRect(w, -3, 6, -3, 3);
+    const tur = w.placeBuilding(0, 'turret', o.tx, o.ty, true);
+    const near = w.spawnUnit(1, 'heavy_tank', at(o.tx + 3), at(o.ty));
+    const far = w.spawnUnit(1, 'heavy_tank', at(o.tx + 5), at(o.ty));
+    w.step([
+      { team: 1, cmd: { type: 'stance', ids: [near.id, far.id], stance: 'passive' } },
+      { team: 0, cmd: { type: 'attack', ids: [tur.id], targetId: far.id } },
+    ]);
+    for (let i = 0; i < 5; i++) w.step([]);
+    expect(tur.order.type).toBe('attack');
+    expect(tur.targetId).toBe(far.id);
+    w.step([{ team: 0, cmd: { type: 'stop', ids: [tur.id] } }]);
+    expect(tur.order.type).toBe('idle');
+    expect(tur.targetId).toBe(near.id); // eng yaqinini o'zi tanlaydi
+    const hq = w.entityById(idsOf(w, 0, 'hq')[0])!;
+    w.step([{ team: 0, cmd: { type: 'produce', factoryIds: [hq.id], defId: 'builder', count: 3 } }]);
+    for (let i = 0; i < 10; i++) w.step([]);
+    const prog = hq.queue[0].progress;
+    w.step([{ team: 0, cmd: { type: 'stop', ids: [hq.id] } }]);
+    expect(hq.queue.length).toBe(3);
+    expect(hq.queue[0].progress).toBe(prog + 1);
+  });
+
+  it("guard: 9 tile'dan uzoqdagi artilleriyaga javob beradi, qo'riqchilar atrofga yoyiladi", () => {
+    const w = World.create(HUMANS);
+    const o = openRect(w, -3, 12, -2, 2);
+    const g = w.spawnUnit(0, 'heavy_tank', at(o.tx - 2), at(o.ty));
+    const gs = [
+      w.spawnUnit(0, 'light_tank', at(o.tx - 3), at(o.ty - 1)),
+      w.spawnUnit(0, 'light_tank', at(o.tx - 3), at(o.ty + 1)),
+      w.spawnUnit(0, 'light_tank', at(o.tx - 3), at(o.ty)),
+    ];
+    w.step([
+      { team: 0, cmd: { type: 'stance', ids: [g.id], stance: 'passive' } },
+      { team: 0, cmd: { type: 'guard', ids: gs.map((e) => e.id), targetId: g.id } },
+    ]);
+    for (let i = 0; i < 150; i++) w.step([]);
+    // yoyilgan: qo'riqchilar bir-biridan uzoqda
+    for (let a = 0; a < gs.length; a++)
+      for (let b = a + 1; b < gs.length; b++) expect(Math.hypot(gs[a].x - gs[b].x, gs[a].y - gs[b].y)).toBeGreaterThan(900);
+    for (const e of gs) expect(Math.hypot(e.x - g.x, e.y - g.y)).toBeLessThan(3500);
+    const art = w.spawnUnit(1, 'artillery', at(o.tx + 11), at(o.ty));
+    expect(Math.hypot(art.x - g.x, art.y - g.y)).toBeGreaterThan(9000);
+    let engaged = false;
+    for (let i = 0; i < 2000 && w.entityById(art.id); i++) {
+      w.step([]);
+      if (gs.some((e) => e.targetId === art.id)) engaged = true;
+    }
+    expect(engaged).toBe(true);
+    expect(w.entityById(art.id)).toBeUndefined();
+    for (const e of gs) if (w.entityById(e.id)) expect(e.order.type).toBe('guard');
   });
 });
 

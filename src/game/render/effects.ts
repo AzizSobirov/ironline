@@ -16,6 +16,7 @@ const enum PK {
   Debris,
   Spark,
   Trail,
+  Plus,
 }
 
 interface Particle {
@@ -147,6 +148,18 @@ export class Effects {
     this.spark(x, y, Math.min(8, 2 + (size / 5) | 0));
   }
 
+  /** Ta'mirlash belgisi: yuqoriga suzib chiqadigan kichik yashil "+". */
+  plus(x: number, y: number, color = 0x7dff9a): void {
+    if (this.parts.length > MAX_PARTICLES * 0.85) return;
+    this.part(PK.Plus, x, y, (Math.random() - 0.5) * 4, -14 - Math.random() * 6, 0.9, 2.4, color);
+  }
+
+  /** Kengayuvchi halqa (masalan, bino yangilanganda). */
+  ring(x: number, y: number, r0: number, r1: number, color: number, dur = 0.5, width = 2): void {
+    if (this.rings.length >= MAX_RINGS) return;
+    this.rings.push({ x, y, r0, r1, life: 1, rate: 1 / dur, color, width, delay: 0 });
+  }
+
   scorch(x: number, y: number, r: number): void {
     this.decals.push({ x, y, r, rot: Math.random() * 6.28, a: 0.5 });
     if (this.decals.length > MAX_DECALS) this.decals.shift();
@@ -204,6 +217,13 @@ export class Effects {
         case PK.Spark:
           hi.moveTo(p.x, p.y).lineTo(p.x - p.vx * 0.03, p.y - p.vy * 0.03).stroke({ width: 1, color: p.color, alpha: t });
           break;
+        case PK.Plus: {
+          const s = p.size;
+          const a = Math.min(1, t * 2.5);
+          hi.moveTo(p.x - s, p.y).lineTo(p.x + s, p.y).moveTo(p.x, p.y - s).lineTo(p.x, p.y + s)
+            .stroke({ width: 1.3, color: p.color, alpha: a });
+          break;
+        }
       }
     }
     parts.length = w;

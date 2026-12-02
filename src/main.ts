@@ -253,6 +253,7 @@ async function main(): Promise<void> {
       if (acc > TICK_MS * MAX_STEPS_PER_FRAME) acc = 0;
     }
 
+    ctrl.frame();
     renderer.update(w, alpha(), selection, LOCAL_TEAM, simDt);
     hud.frame(dt);
   });

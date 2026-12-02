@@ -24,6 +24,9 @@ interface Item {
 }
 
 const LONG_MS = 480;
+/** Yangilanish belgisi (yuqoriga strelka). */
+const UP_ICON =
+  '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 10V2.5M2.5 5.5 6 2l3.5 3.5"/></svg>';
 
 export class BuildPanel {
   readonly root: HTMLElement;
@@ -99,8 +102,14 @@ export class BuildPanel {
       setText(this.hint, spec.hint);
       return;
     }
-    this.hint.hidden = true;
-    setText(this.title, spec.kind === 'build' ? 'Qurilish' : `Ishlab chiqarish — ${getDef(spec.facDef).name}`);
+    // Faqat yangilanishlar (masalan, ekstraktor -> T2): "Yaxshilash" paneli
+    const upgrades = spec.kind === 'produce' && spec.items.every((id) => !!getDef(id).upgradeFrom);
+    this.hint.hidden = !upgrades;
+    if (upgrades) setText(this.hint, "Bino joyida yangilanadi; yangilanish paytida ham ishlashda davom etadi.");
+    setText(
+      this.title,
+      spec.kind === 'build' ? 'Qurilish' : upgrades ? `Yaxshilash — ${getDef(spec.facDef).name}` : `Ishlab chiqarish — ${getDef(spec.facDef).name}`,
+    );
     const showKeys = this.ctx.settings.showHotkeys;
     for (const id of spec.items) {
       const d = getDef(id);
@@ -109,10 +118,12 @@ export class BuildPanel {
       const badge = h('span', { class: 'bp-badge mono', hidden: true });
       const sweep = h('span', { class: 'bp-sweep', 'aria-hidden': 'true' });
       const lock = h('span', { class: 'bp-lock' });
+      const up = !!d.upgradeFrom;
       const btn = h(
         'button',
-        { class: 'bp-item', type: 'button', 'data-id': id, 'aria-describedby': 'tf-tooltip' },
+        { class: up ? 'bp-item upgrade' : 'bp-item', type: 'button', 'data-id': id, 'aria-describedby': 'tf-tooltip' },
         sweep,
+        up ? h('span', { class: 'bp-up', 'aria-hidden': 'true', html: UP_ICON }) : null,
         h('span', { class: 'bp-icon', html: defIcon(id) }),
         h('span', { class: 'bp-name' }, d.name),
         cost,
@@ -223,7 +234,7 @@ export class BuildPanel {
       setText(it.badge, String(count));
       setStyle(it.sweep, '--p', prog >= 0 ? (Math.round(prog * 100) / 100).toFixed(2) : '0');
       setClass(it.sweep, 'on', prog >= 0);
-      const label = `${d.name}, ${fmtNum(d.cost)} kredit${count ? `, navbatda ${count}` : ''}${locked && d.requires ? `, talab: ${getDef(d.requires).name}` : ''}`;
+      const label = `${d.upgradeFrom ? 'Yaxshilash: ' : ''}${d.name}, ${fmtNum(d.cost)} kredit${count ? `, navbatda ${count}` : ''}${locked && d.requires ? `, talab: ${getDef(d.requires).name}` : ''}`;
       setAttr(it.btn, 'aria-label', label);
     }
     // Ko'rsatilayotgan maslahatni yangilash (narx yetarliligi o'zgarishi mumkin)

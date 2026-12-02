@@ -142,6 +142,54 @@ const extractor: Spec = {
   rotorSpeed: 3.5,
 };
 
+/** Ekstraktor T2: kengroq korpus, ikki yon bak, ikki qavatli rotor va chiroqlar. */
+const extractorT2: Spec = {
+  body(c, p) {
+    // asos plitasi + ogohlantiruvchi burchaklar
+    c.roundRect(-15.5, -15.5, 31, 31, 3).fill(M0);
+    c.roundRect(-14.5, -14.5, 29, 29, 2.5).fill(M1);
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      c.poly([sx * 15, sy * 15, sx * 9, sy * 15, sx * 15, sy * 9]).fill(HAZARD);
+    }
+    c.roundRect(-15.5, -15.5, 31, 31, 3).stroke({ width: 1, color: 0x000000, alpha: 0.6 });
+    // yon baklar (jamoa rangi) va quvurlar
+    for (const sx of [-1, 1]) {
+      const x = sx < 0 ? -15 : 9.5;
+      c.rect(sx < 0 ? -11 : 9, -1.5, 2, 3).fill(M3);
+      c.roundRect(x, -11, 5.5, 22, 2.5).fill(p.dark);
+      c.roundRect(x + 0.8, -10, 2, 20, 1).fill({ color: 0xffffff, alpha: 0.18 });
+      c.rect(x, -4, 5.5, 1.4).fill({ color: M0, alpha: 0.7 });
+      c.rect(x, 3, 5.5, 1.4).fill({ color: M0, alpha: 0.7 });
+      c.roundRect(x, -11, 5.5, 22, 2.5).stroke({ width: 1, color: 0x000000, alpha: 0.5 });
+    }
+    // markaziy korpus: ikki qavatli halqa
+    c.circle(0, 0, 11.5).fill(M2);
+    c.circle(0, 0, 10.2).stroke({ width: 2.2, color: p.main });
+    c.circle(0, 0, 7.8).stroke({ width: 1, color: p.light, alpha: 0.8 });
+    c.circle(0, 0, 7.2).fill(M0);
+    c.circle(0, 0, 5.8).stroke({ width: 1.6, color: 0x4ff0c4, alpha: 0.85 });
+    c.circle(0, 0, 11.5).stroke({ width: 1, color: 0x000000, alpha: 0.6 });
+  },
+  rotor(c, p) {
+    // ikki qavatli parrak: 3 katta + 3 kichik (orasida)
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const big = i % 2 === 0;
+      const L = big ? 9.5 : 6.5;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      c.poly([ca * 2, sa * 2, ca * L + Math.cos(a + 0.5), sa * L + Math.sin(a + 0.5), ca * (L - 0.5) - sa * 2.6, sa * (L - 0.5) + ca * 2.6])
+        .fill(big ? M4 : HL);
+    }
+    c.circle(0, 0, 3.2).fill(p.light);
+    c.circle(0, 0, 3.2).stroke({ width: 1, color: M0 });
+    c.circle(0, 0, 1.2).fill(0xffffff);
+  },
+  rotorSpeed: 5,
+  lights(c) {
+    for (const [x, y] of [[-12.2, -8], [12.2, -8], [-12.2, 8], [12.2, 8]]) c.circle(x, y, 1.2).fill(0x6ff7d2);
+  },
+};
+
 const factoryLand: Spec = {
   body(c, p, s) {
     const h = s / 2 - 1;
@@ -563,7 +611,7 @@ const genericUnit: Spec = {
 };
 
 export const SPECS: Record<string, Spec> = {
-  hq, extractor, factory_land: factoryLand, factory_air: factoryAir, lab, repair_bay: repairBay, turret, aa_turret: aaTurret, wall,
+  hq, extractor, extractor_t2: extractorT2, factory_land: factoryLand, factory_air: factoryAir, lab, repair_bay: repairBay, turret, aa_turret: aaTurret, wall,
   builder, scout, light_tank: lightTank, heavy_tank: heavyTank, artillery, aa_truck: aaTruck, hover,
   gunship, bomber, interceptor, titan,
 };

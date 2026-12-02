@@ -11,6 +11,13 @@ export interface Placement {
   valid: boolean;
 }
 
+/** Patrul rejimida kursor (dunyo pikseli). extend — mavjud marshrutga qo'shilmoqda (Shift / oldingi nuqtalar). */
+export interface PatrolPreview {
+  x: number;
+  y: number;
+  extend: boolean;
+}
+
 export interface RendererApi {
   readonly app: Application;
   readonly cam: Camera;
@@ -30,6 +37,8 @@ export interface RendererApi {
   setBox(rect: { x0: number; y0: number; x1: number; y1: number } | null): void;
   /** Bino joylashtirish "arvohi"; null = yashirish. */
   setPlacement(p: Placement | null): void;
+  /** Patrul marshruti oldindan ko'rinishi (tanlangan birliklardan kursorgacha); null = yashirish. */
+  setPatrolPreview(p: PatrolPreview | null): void;
   /** Dunyo pikseli atrofidagi eng yaqin ob'ekt (team === null bo'lsa — har qanday jamoa). Binolar footprint bo'yicha.
    *  Tumandagi (ko'rinmaydigan) dushmanlar qaytarilmaydi. */
   pickEntity(world: WorldView, wx: number, wy: number, radiusPx: number, team: number | null, alpha: number): Entity | null;

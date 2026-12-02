@@ -3,7 +3,7 @@
 import { Application, Container, Graphics, Sprite, Texture } from 'pixi.js';
 import { DEFS, type EntityDef } from '../sim/defs';
 import type { Entity, Order, SimEvent, WorldView } from '../sim/types';
-import type { Placement, RendererApi } from './api';
+import type { PatrolPreview, Placement, RendererApi } from './api';
 import { Camera, MILLI_TO_PX, TILE_PX } from './camera';
 import { FOG_EXPLORED, FOG_VISIBLE, Fog } from './fog';
 import { Effects } from './render/effects';
@@ -15,6 +15,10 @@ const MP = MILLI_TO_PX;
 const SEL_OWN = 0x7dff9a;
 const SEL_ENEMY = 0xff6a5a;
 const SEL_OTHER = 0xf2c84b;
+const PATROL_COL = 0x7ad7ff;
+const HEAL_COL = 0x62e07a;
+/** Patrul ko'rinishi bir vaqtda chiziladigan birliklar soni (shovqinni cheklash). */
+const PATROL_DRAW_CAP = 40;
 /** Hovuzda har kalit uchun saqlanadigan view'lar soni. */
 const POOL_CAP = 24;
 
@@ -113,6 +117,9 @@ export class Renderer implements RendererApi {
   private pool = new Map<string, View[]>();
   private box: { x0: number; y0: number; x1: number; y1: number } | null = null;
   private placement: Placement | null = null;
+  private patrolPreview: PatrolPreview | null = null;
+  /** Shu kadrda buyruq chiziqlari chizilgan birliklar soni. */
+  private patrolDrawn = 0;
   private ghostKey = '';
   private frame = 0;
   private time = 0;
@@ -584,6 +591,10 @@ export class Renderer implements RendererApi {
     this.placement = p;
   }
 
+  setPatrolPreview(p: PatrolPreview | null): void {
+    this.patrolPreview = p;
+  }
+
   // ------------------------------------------------------------------ kadr
 
   update(world: WorldView, alpha: number, selection: ReadonlySet<number>, localTeam: number, dtMs: number): void {
@@ -607,6 +618,7 @@ export class Renderer implements RendererApi {
     const dyn = this.dyn;
     dyn.clear();
     for (const e of world.entities) this.updateEntity(world, e, alpha, dt);
+    this.drawHealBeams(world, alpha, dt);
 
     // Yo'qolgan ob'ektlar -> hovuzga
     for (const [id, v] of this.views) {
@@ -627,7 +639,10 @@ export class Renderer implements RendererApi {
 
   private updateEntity(world: WorldView, e: Entity, alpha: number, dt: number): void {
     let v = this.views.get(e.id);
+    let upgraded = false;
     if (v && (v.defId !== e.defId || v.team !== e.team)) {
+      // Bino joyida yangilandi (masalan, ekstraktor -> T2): view yangi ta'rif bilan qayta quriladi
+      upgraded = v.team === e.team && v.building && v.root.visible;
       this.releaseView(v);
       v = undefined;
     }
@@ -637,6 +652,10 @@ export class Renderer implements RendererApi {
     }
     v.seen = this.frame;
     const x = this.ex(e, alpha), y = this.ey(e, alpha);
+    if (upgraded) {
+      this.fx.ring(x, y, v.r * 0.6, v.r * 2.6, 0x6ff7d2, 0.7, 2.5);
+      this.fx.spark(x, y, 8, 0xbff6ff);
+    }
     const m = v.r + (v.air ? 60 : 30);
     const vis = x + m >= this.vx0 && x - m <= this.vx1 && y + m >= this.vy0 && y - m <= this.vy1 && this.fog.entityVisible(world, e);
     v.root.visible = vis;
@@ -827,8 +846,10 @@ export class Renderer implements RendererApi {
         return { x: (o.cx ?? o.x) * MP, y: (o.cy ?? o.y) * MP, c: SEL_OWN };
       case 'attackMove':
         return { x: (o.cx ?? o.x) * MP, y: (o.cy ?? o.y) * MP, c: 0xff8a5a };
-      case 'patrol':
-        return { x: (o.leg === 0 ? o.x1 : o.x2) * MP, y: (o.leg === 0 ? o.y1 : o.y2) * MP, c: 0x7ad7ff };
+      case 'patrol': {
+        const p = o.pts[o.i] ?? o.pts[0];
+        return p ? { x: p.x * MP, y: p.y * MP, c: PATROL_COL } : null;
+      }
       case 'build': {
         const d = defOf(o.defId);
         const s = d ? d.size : 1;
@@ -852,7 +873,9 @@ export class Renderer implements RendererApi {
     g.clear();
     const z = this.cam.zoom;
     const lw = 1 / Math.max(0.5, z); // chiziqlar zoom'da ham ingichka qolsin
+    this.patrolDrawn = 0;
     this.drawPlannedBuilds(world, localTeam, lw);
+    this.drawPatrolPreview(world, selection, localTeam, alpha, lw);
 
     // Bitta tanlangan qurolli ob'ekt uchun masofa doirasi
     if (selection.size === 1) {
@@ -877,6 +900,7 @@ export class Renderer implements RendererApi {
       const x = v.root.x, y = v.root.y;
       const own = e.team === localTeam;
 
+      if (sel && def.healRange > 0) this.drawHealRange(x, y, def, lw);
       if (sel) {
         const col = own ? SEL_OWN : world.isEnemy(localTeam, e.team) ? SEL_ENEMY : SEL_OTHER;
         if (v.building) {
@@ -891,7 +915,7 @@ export class Renderer implements RendererApi {
           if (v.air) g.circle(v.shadow.x, v.shadow.y, v.r * 0.7).stroke({ width: lw, color: col, alpha: 0.3 });
         }
 
-        if (own && !v.building) this.drawOrderLines(world, e, x, y, alpha, lw);
+        if (own && !v.building && this.patrolDrawn++ < PATROL_DRAW_CAP) this.drawOrderLines(world, e, x, y, alpha, lw);
         if (own && v.building && e.rally && def.builds.length > 0) {
           const rx = e.rally.x * MP, ry = e.rally.y * MP;
           g.moveTo(x, y).lineTo(rx, ry).stroke({ width: lw, color: SEL_OWN, alpha: 0.4 });
@@ -973,13 +997,149 @@ export class Renderer implements RendererApi {
       g.moveTo(px, py).lineTo(pt.x, pt.y).stroke({ width: lw, color: pt.c, alpha: i === 0 ? 0.4 : 0.25 });
       g.circle(pt.x, pt.y, 2.2).fill({ color: pt.c, alpha: 0.6 });
       if (o.type === 'patrol') {
-        const ox = (o.leg === 0 ? o.x2 : o.x1) * MP, oy = (o.leg === 0 ? o.y2 : o.y1) * MP;
-        g.moveTo(pt.x, pt.y).lineTo(ox, oy).stroke({ width: lw, color: pt.c, alpha: 0.2 });
-        g.circle(ox, oy, 2.2).fill({ color: pt.c, alpha: 0.5 });
+        this.drawPatrolRoute(o.pts, i === 0 ? o.i : -1, lw, i === 0 ? 1 : 0.6);
+        // aylanma marshrut tugamaydi — keyingi buyruqlar chizig'i oxirgi nuqtadan davom etadi
+        const last = o.pts[o.pts.length - 1];
+        if (last) {
+          px = last.x * MP;
+          py = last.y * MP;
+          continue;
+        }
       }
       px = pt.x;
       py = pt.y;
     }
+  }
+
+  /** Uzuq-uzuq chiziq (yo'lni joriy kontur'ga qo'shadi; stroke chaqiruvchida). off — siljish (oqim animatsiyasi). */
+  private dashTo(x1: number, y1: number, x2: number, y2: number, dash: number, gap: number, off: number): void {
+    const g = this.ov;
+    const dx = x2 - x1, dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 0.5) return;
+    const ux = dx / len, uy = dy / len;
+    const per = dash + gap;
+    let t = -(((off % per) + per) % per);
+    for (; t < len; t += per) {
+      const a = Math.max(0, t), b = Math.min(len, t + dash);
+      if (b <= a) continue;
+      g.moveTo(x1 + ux * a, y1 + uy * a).lineTo(x1 + ux * b, y1 + uy * b);
+    }
+  }
+
+  /** Patrul marshruti: yopiq halqa (oxirgi -> birinchi), nuqtalar, joriy nishon ajratilgan. cur < 0 — navbatdagi. */
+  private drawPatrolRoute(pts: readonly { x: number; y: number }[], cur: number, lw: number, k: number): void {
+    const n = pts.length;
+    if (n < 2) return;
+    const g = this.ov;
+    const dash = 5 * lw, gap = 4 * lw;
+    const off = this.time * 14 * lw; // harakat yo'nalishida oqadi
+    for (let j = 0; j < n; j++) {
+      const a = pts[j], b = pts[(j + 1) % n];
+      if (n === 2 && j === 1) break; // ikki nuqta: bitta kesma yetarli
+      this.dashTo(a.x * MP, a.y * MP, b.x * MP, b.y * MP, dash, gap, -off);
+    }
+    g.stroke({ width: 1.2 * lw, color: PATROL_COL, alpha: 0.42 * k });
+    for (let j = 0; j < n; j++) {
+      const x = pts[j].x * MP, y = pts[j].y * MP;
+      if (j === cur) {
+        const pulse = 0.5 + 0.5 * Math.sin(this.time * 5);
+        g.circle(x, y, (4 + pulse * 1.5) * lw).stroke({ width: 1.3 * lw, color: PATROL_COL, alpha: 0.8 * k });
+        g.circle(x, y, 2 * lw).fill({ color: PATROL_COL, alpha: 0.9 * k });
+      } else {
+        g.circle(x, y, 2.2 * lw).fill({ color: PATROL_COL, alpha: (j === 0 ? 0.35 : 0.55) * k });
+      }
+    }
+  }
+
+  /** Patrul rejimida kursorga qadar oldindan ko'rish chizig'i. */
+  private drawPatrolPreview(world: WorldView, selection: ReadonlySet<number>, localTeam: number, alpha: number, lw: number): void {
+    const pv = this.patrolPreview;
+    if (!pv) return;
+    const g = this.ov;
+    const cx = pv.x, cy = pv.y;
+    const dash = 5 * lw, gap = 4 * lw;
+    let drawn = 0;
+    for (const id of selection) {
+      if (drawn >= PATROL_DRAW_CAP) break;
+      const e = world.entityById(id);
+      if (!e || e.team !== localTeam || world.isBuilding(e)) continue;
+      drawn++;
+      const ux = this.ex(e, alpha), uy = this.ey(e, alpha);
+      // Langar: kengaytirilayotgan marshrutning oxirgi nuqtasi yoki birlikning o'zi (yangi marshrut)
+      let ax = ux, ay = uy, sx = ux, sy = uy;
+      if (pv.extend) {
+        const chain: Order[] = [e.order, ...e.orderQueue];
+        const last = chain[chain.length - 1];
+        if (last.type === 'patrol' && last.pts.length) {
+          const lp = last.pts[last.pts.length - 1];
+          ax = lp.x * MP;
+          ay = lp.y * MP;
+          sx = last.pts[0].x * MP;
+          sy = last.pts[0].y * MP;
+        } else if (last.type !== 'idle') {
+          const op = this.orderPoint(world, last, alpha);
+          if (op) {
+            ax = sx = op.x;
+            ay = sy = op.y;
+          }
+        }
+      }
+      g.moveTo(ax, ay).lineTo(cx, cy);
+      this.dashTo(cx, cy, sx, sy, dash, gap, 0);
+    }
+    if (!drawn) return;
+    g.stroke({ width: 1.2 * lw, color: PATROL_COL, alpha: 0.5 });
+    g.circle(cx, cy, 4 * lw).stroke({ width: 1.4 * lw, color: PATROL_COL, alpha: 0.9 });
+    g.circle(cx, cy, 1.6 * lw).fill({ color: PATROL_COL, alpha: 0.9 });
+  }
+
+  /** Ta'mirlash maskanlari: davolanayotgan ob'ektlarga yumshoq yashil nurlar. */
+  private drawHealBeams(world: WorldView, alpha: number, dt: number): void {
+    const g = this.dyn;
+    for (const e of world.entities) {
+      const targets = (e as { healTargets?: number[] }).healTargets;
+      if (!targets || targets.length === 0) continue;
+      if (!world.isBuilding(e) || !world.isComplete(e)) continue;
+      if (!this.friendly(e.team) && !this.fog.entityVisible(world, e)) continue;
+      const bx = this.ex(e, alpha), by = this.ey(e, alpha);
+      for (let k = 0; k < targets.length; k++) {
+        const t = world.entityById(targets[k]);
+        if (!t || t.id === e.id) continue;
+        if (!this.fog.entityVisible(world, t)) continue;
+        const tv = this.views.get(t.id);
+        let tx = this.ex(t, alpha), ty = this.ey(t, alpha);
+        if (tv && tv.air) ty += tv.body.y;
+        // ikki uchi ham ekrandan tashqarida bo'lsa — chizmaymiz
+        if (!this.near(bx, by, 40) && !this.near(tx, ty, 40)) continue;
+        const ph = this.time * 4 + t.id * 1.7;
+        const pulse = 0.55 + 0.45 * Math.sin(ph);
+        // biroz egilgan nur (o'rtasi sekin to'lqinlanadi)
+        const mx = (bx + tx) / 2 + Math.sin(ph * 0.5) * 4, my = (by + ty) / 2 + Math.cos(ph * 0.5) * 4;
+        g.moveTo(bx, by).quadraticCurveTo(mx, my, tx, ty).stroke({ width: 4, color: HEAL_COL, alpha: 0.1 + 0.08 * pulse });
+        g.moveTo(bx, by).quadraticCurveTo(mx, my, tx, ty).stroke({ width: 1.2, color: 0xc8ffd4, alpha: 0.25 + 0.3 * pulse });
+        // nur bo'ylab oqayotgan nuqta
+        const q = (this.time * 0.9 + k * 0.37) % 1;
+        const iq = 1 - q;
+        const qx = iq * iq * bx + 2 * iq * q * mx + q * q * tx, qy = iq * iq * by + 2 * iq * q * my + q * q * ty;
+        g.circle(qx, qy, 1.8).fill({ color: 0xd8ffe0, alpha: 0.75 });
+        g.circle(tx, ty, 3 + pulse * 2).fill({ color: HEAL_COL, alpha: 0.12 + 0.1 * pulse });
+        if (Math.random() < dt * 1.6 && this.near(tx, ty, 20)) {
+          const r = tv ? tv.r * 0.6 : 6;
+          this.fx.plus(tx + (Math.random() - 0.5) * r * 2, ty - r * 0.5);
+        }
+      }
+    }
+  }
+
+  /** Ta'mirlash radiusi: bino chetidan healRange (yumaloq burchakli kvadrat). */
+  private drawHealRange(cx: number, cy: number, def: EntityDef, lw: number, col = HEAL_COL): void {
+    if (def.healRange <= 0) return;
+    const g = this.ov;
+    const h = (def.size * TILE_PX) / 2;
+    const R = def.healRange * MP;
+    g.roundRect(cx - h - R, cy - h - R, (h + R) * 2, (h + R) * 2, R).fill({ color: col, alpha: 0.035 });
+    g.roundRect(cx - h - R, cy - h - R, (h + R) * 2, (h + R) * 2, R).stroke({ width: lw, color: col, alpha: 0.32 });
   }
 
   private drawGhost(world: WorldView, team: number): void {
@@ -1026,6 +1186,7 @@ export class Renderer implements RendererApi {
       g.circle(cx, cy, def.weapon.range * MP).fill({ color: col, alpha: 0.04 });
       g.circle(cx, cy, def.weapon.range * MP).stroke({ width: 1, color: col, alpha: 0.4 });
     }
+    if (def.healRange > 0) this.drawHealRange(cx, cy, def, 1, p.valid ? HEAL_COL : col);
     // Ekstraktor: bo'sh resurs nuqtalarini ko'rsatish
     if (def.onResource) {
       const pulse = 0.5 + 0.5 * Math.sin(this.time * 4);

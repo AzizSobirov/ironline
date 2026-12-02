@@ -4,6 +4,7 @@ const DEF_PATHS: Record<string, string> = {
   // --- binolar
   hq: '<path d="M3 20.5V9l9-5 9 5v11.5z"/><path d="M9 20.5V15h6v5.5"/><path d="M12 4V1.5"/><path d="M3 20.5h18"/>',
   extractor: '<path d="M7 21 12 4l5 17"/><path d="M8.6 15h6.8M10.2 9.5h3.6"/><path d="M3.5 21h17"/>',
+  extractor_t2: '<path d="M8 21 12 5l4 16"/><path d="M9.4 15.5h5.2M10.6 10.5h2.8"/><rect x="2.5" y="12" width="3.5" height="9" rx="1.5"/><rect x="18" y="12" width="3.5" height="9" rx="1.5"/><path d="m9.5 4.5 2.5-2.5 2.5 2.5"/><path d="M2 21h20"/>',
   factory_land: '<path d="M3 21V11l5 3v-3l5 3V7.5l8 4V21z"/><path d="M6.5 17.5h2M11.5 17.5h2M16.5 17.5h2"/>',
   factory_air: '<path d="M3 19.5v-5a9 9 0 0 1 18 0v5z"/><path d="M2 19.5h20"/><path d="M9 19.5v-4h6v4"/>',
   lab: '<path d="M9 3h6M10 3v6.2L5.1 18.7A1.6 1.6 0 0 0 6.5 21h11a1.6 1.6 0 0 0 1.4-2.3L14 9.2V3"/><path d="M7.4 15h9.2"/>',

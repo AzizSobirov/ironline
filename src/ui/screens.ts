@@ -1,6 +1,7 @@
 // Menyu ekranlari: bosh menyu, o'yin sozlash, sozlamalar, qo'llanma, pauza, yakun.
 import { MAPS, drawPreview } from './maps';
 import type { AiLevel, GameSetup } from '../sim/types';
+import { getDef } from '../sim/defs';
 import { fmtNum, fmtTime, h } from './dom';
 import { saveSettings, type Settings } from './settings';
 import type { Stats } from './stats';
@@ -359,6 +360,7 @@ export class Screens {
       ["O'ng tugma", "Tanlovni bekor qilish; sudrash — kamerani surish"],
       ['Shift', "Qo'shib tanlash; buyruqlarni navbatga qo'yish"],
       ['A · S · P · G', "Hujum-yurish · To'xtat · Patrul · Qo'riqla"],
+      ['P + Shift', "Patrul marshruti: Shift bilan nuqtalar qo'shing, oddiy bosish — oxirgi nuqta. Birliklar aylana bo'ylab yuradi"],
       ['Delete ×2', "O'zini portlatish"],
       ['Ctrl + 1..9', 'Guruh tayinlash; 1..9 — tanlash, ikki marta — kamera'],
       ['Space', "So'nggi signalga o'tish"],
@@ -370,6 +372,12 @@ export class Screens {
       ['Uzoq bosish', 'Hujum-yurish / kontekst buyrug\'i'],
       ['Bir barmoq', 'Kamerani surish ("Ramka" yoqilsa — tanlash)'],
       ['Ikki barmoq', 'Zoom'],
+    ];
+    const basics: [string, string][] = [
+      ['Ekstraktor T2', `Ekstraktorni tanlab yaxshilang (U): daromad ${getDef('extractor').income} → ${getDef('extractor_t2').income}/s, zirh qalinroq`],
+      ["Ta'mirlash", "Ta'mirlash maskani radiusdagi o'z birliklarini bepul davolaydi (yashil nurlar); quruvchi — shikastlangan ob'ektni bosing"],
+      ['Zirh', "Har zarbadan qat'iy son ayiradi (kamida 20% o'tadi) — mayda o'qlar og'ir zirhga kam ta'sir qiladi"],
+      ['Binolarga ×', 'Artilleriya va bombardimonchi binolarga ko\'proq zarar beradi'],
     ];
     const table = (title: string, data: [string, string][]): HTMLElement =>
       h(
@@ -387,7 +395,7 @@ export class Screens {
         { class: 'help-intro' },
         "Maqsad: raqiblarning Shtabini yo'q qiling. Ekstraktorlar resurs nuqtalarida daromad beradi; zavodlar texnika chiqaradi.",
       ),
-      h('div', { class: 'help-cols' }, table('Sichqoncha va klaviatura', rows), table('Sensor ekran', touch)),
+      h('div', { class: 'help-cols' }, table('Sichqoncha va klaviatura', rows), h('div', null, table('Sensor ekran', touch), table("O'yin asoslari", basics))),
       h('div', { class: 'screen-actions' }, h('button', { class: 'btn btn-primary', type: 'button', 'data-autofocus': true, onclick: () => this.show(this.back) }, 'Orqaga')),
     );
   }

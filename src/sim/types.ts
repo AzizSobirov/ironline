@@ -71,7 +71,9 @@ export type Order =
   | { type: 'build'; defId: string; tx: number; ty: number; siteId: number } // siteId: joylashtirilgandan keyin
   | { type: 'repair'; targetId: number }
   | { type: 'guard'; targetId: number }
-  | { type: 'patrol'; x1: number; y1: number; x2: number; y2: number; leg: 0 | 1 };
+  /** Patrul marshruti: pts[0] — birlik buyruq olgan joy, keyingilari — bosilgan nuqtalar (Shift bilan qo'shiladi).
+   *  i — hozir borilayotgan nuqta indeksi; oxirgisidan keyin 0 ga qaytadi (aylanma marshrut). */
+  | { type: 'patrol'; pts: { x: number; y: number }[]; i: number };
 
 export interface ProductionItem {
   defId: string;

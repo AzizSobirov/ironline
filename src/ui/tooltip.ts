@@ -4,12 +4,20 @@ import { getDef } from '../sim/defs';
 import { TICKS_PER_SEC } from './ctx';
 import { fmt1, fmtNum, h } from './dom';
 
-/** Qurol: nishon turlari, masofa (tile), DPS. */
-export function weaponSummary(w: WeaponDef): { targets: string; range: string; dps: string } {
+/** Qurol: nishon turlari, masofa (tile), DPS; vsBuilding — binolarga ko'paytiruvchi (masalan "×4"), 100% bo'lsa null. */
+export function weaponSummary(w: WeaponDef): { targets: string; range: string; dps: string; vsBuilding: string | null } {
   const t = w.targetsGround && w.targetsAir ? 'quruqlik + havo' : w.targetsAir ? 'faqat havo' : 'faqat quruqlik';
   const range = w.minRange ? `${fmt1(w.minRange / 1000)}–${fmt1(w.range / 1000)}` : fmt1(w.range / 1000);
   const dps = (w.damage * TICKS_PER_SEC) / Math.max(1, w.cooldown);
-  return { targets: t, range: `${range} tile`, dps: fmt1(dps) };
+  const vb = w.vsBuilding ?? 100;
+  const vsBuilding = vb !== 100 && w.targetsGround ? `×${fmt1(vb / 100)}` : null;
+  return { targets: t, range: `${range} tile`, dps: fmt1(dps), vsBuilding };
+}
+
+/** Ta'mirlash maskani: "N%/s, radius R tile"; davolamasa null. */
+export function healSummary(d: EntityDef): string | null {
+  if (d.healRange <= 0 || d.healRate <= 0) return null;
+  return `${fmt1(d.healRate)}%/s, radius ${fmt1(d.healRange / 1000)} tile`;
 }
 
 export function buildSeconds(d: EntityDef): string {
@@ -40,7 +48,7 @@ export class Tooltip {
         h(
           'div',
           { class: 'tt-head' },
-          h('span', { class: 'tt-name' }, d.name),
+          h('span', { class: 'tt-name' }, d.name, d.upgradeFrom ? h('span', { class: 'tag tag-up' }, 'Yaxshilash') : null),
           opts.hotkey ? h('kbd', null, opts.hotkey.toUpperCase()) : null,
         ),
         h(
@@ -52,13 +60,24 @@ export class Tooltip {
         ),
       );
       if (d.desc) r.append(h('p', { class: 'tt-desc' }, d.desc));
+      const from = d.upgradeFrom ? getDef(d.upgradeFrom) : null;
+      if (from) r.append(h('p', { class: 'tt-desc tt-up' }, `${from.name} joyida yangilanadi (bino yo'qolmaydi).`));
       if (d.weapon) {
         const w = weaponSummary(d.weapon);
         r.append(row('Nishon', w.targets), row('Masofa', w.range, 'mono'), row('DPS', w.dps, 'mono'));
+        if (w.vsBuilding) r.append(row('Binolarga', w.vsBuilding, 'mono'));
         if (d.weapon.splash > 0) r.append(row('Portlash', `${fmt1(d.weapon.splash / 1000)} tile`, 'mono'));
       }
-      if (d.income > 0) r.append(row('Daromad', `+${d.income}/s`, 'mono'));
-      if (d.armor > 0) r.append(row('Zirh', `${d.armor}%`, 'mono'));
+      if (d.income > 0) {
+        const delta = from && d.income > from.income ? ` (+${d.income - from.income})` : '';
+        r.append(row('Daromad', `+${d.income}/s${delta}`, 'mono'));
+      }
+      const heal = healSummary(d);
+      if (heal) r.append(row("Ta'mirlash", heal, 'mono'));
+      if (d.armor > 0) {
+        const delta = from && d.armor > from.armor ? ` (+${d.armor - from.armor})` : '';
+        r.append(row('Zirh', `${d.armor}${delta}`, 'mono'));
+      }
       if (d.speed > 0) r.append(row('Tezlik', `${fmt1((d.speed * TICKS_PER_SEC) / 1000)} tile/s`, 'mono'));
       if (opts.locked && d.requires) r.append(h('div', { class: 'tt-lock' }, `Talab: ${getDef(d.requires).name}`));
     }

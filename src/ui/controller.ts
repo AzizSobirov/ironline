@@ -10,11 +10,12 @@ export type TargetCmd = 'attackMove' | 'patrol' | 'guard';
 export type Mode =
   | { kind: 'none' }
   | { kind: 'place'; defId: string; tx: number; ty: number; has: boolean; valid: boolean }
-  | { kind: 'target'; cmd: TargetCmd };
+  /** added — shu rejimda patrul marshrutiga qo'shilgan nuqtalar soni (faqat patrul). */
+  | { kind: 'target'; cmd: TargetCmd; added: number };
 
 const TARGET_HINT: Record<TargetCmd, string> = {
   attackMove: 'Hujum-yurish: nuqtani tanlang',
-  patrol: 'Patrul: nuqtani tanlang',
+  patrol: "Patrul: nuqtalarni Shift bilan qo'shing",
   guard: "Qo'riqlash: o'z ob'ektingizni tanlang",
 };
 
@@ -36,8 +37,18 @@ export class Controller {
   private groups: number[][] = Array.from({ length: 10 }, () => []);
   private lastGroup = { n: -1, t: 0 };
   private hoverPt: { sx: number; sy: number } | null = null;
+  /** Shift bosib turilibdimi (patrul oldindan ko'rinishi uchun). */
+  private shiftHeld = false;
 
-  constructor(private ctx: GameCtx) {}
+  constructor(private ctx: GameCtx) {
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Shift') this.shiftHeld = true;
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'Shift') this.shiftHeld = false;
+    });
+    window.addEventListener('blur', () => (this.shiftHeld = false));
+  }
 
   reset(): void {
     this.cancelMode();
@@ -76,6 +87,11 @@ export class Controller {
   /** Tayyor, ishlab chiqara oladigan binolar. */
   selFactories(): Entity[] {
     return this.selected().filter((e) => this.world.isBuilding(e) && this.world.isComplete(e) && this.world.def(e).builds.length > 0);
+  }
+
+  /** Birlik chiqaradigan zavodlar (yig'ilish nuqtasi uchun; faqat yangilanish beradigan binolar — masalan, ekstraktor — kirmaydi). */
+  selRallyFactories(): Entity[] {
+    return this.selFactories().filter((f) => this.world.def(f).builds.some((id) => !getDef(id).upgradeFrom));
   }
 
   /** Quroli bor (birlik yoki bino) — stance uchun. */
@@ -152,7 +168,22 @@ export class Controller {
   setMode(m: Mode): void {
     this.mode = m;
     if (m.kind !== 'place') this.ctx.renderer.setPlacement(null);
+    if (!(m.kind === 'target' && m.cmd === 'patrol')) this.ctx.renderer.setPatrolPreview(null);
     this.onModeChange();
+  }
+
+  /** Har kadr (render oldidan): patrul rejimida kursorgacha oldindan ko'rish chizig'i (kamera surilsa ham to'g'ri). */
+  frame(): void {
+    const m = this.mode;
+    if (m.kind !== 'target' || m.cmd !== 'patrol') return;
+    const hp = this.hoverPt;
+    if (!hp) {
+      this.ctx.renderer.setPatrolPreview(null);
+      return;
+    }
+    const w = this.ctx.renderer.cam.screenToWorld(hp.sx, hp.sy);
+    const p = this.clampWorld(w.x, w.y);
+    this.ctx.renderer.setPatrolPreview({ x: p.x, y: p.y, extend: this.shiftHeld || m.added > 0 });
   }
 
   cancelMode(): void {
@@ -162,6 +193,9 @@ export class Controller {
 
   modeHint(): string {
     const m = this.mode;
+    if (m.kind === 'target' && m.cmd === 'patrol' && m.added > 0) {
+      return `Patrul: ${m.added + 1}-nuqta · Shift — yana qo'shish, oddiy bosish — yakunlash`;
+    }
     if (m.kind === 'target') return TARGET_HINT[m.cmd];
     if (m.kind === 'place') return `${getDef(m.defId).name}: joyni tanlang`;
     return '';
@@ -169,7 +203,7 @@ export class Controller {
 
   beginTarget(cmd: TargetCmd): void {
     if (this.selUnits().length === 0) return;
-    this.setMode({ kind: 'target', cmd });
+    this.setMode({ kind: 'target', cmd, added: 0 });
   }
 
   beginPlacement(defId: string): void {
@@ -304,7 +338,7 @@ export class Controller {
     const wp = r.cam.screenToWorld(sx, sy);
     const units = this.selUnits();
     if (!units.length) {
-      const facs = this.selFactories();
+      const facs = this.selRallyFactories();
       if (facs.length) {
         const p = this.clampWorld(wp.x, wp.y);
         this.ctx.submit({ type: 'rally', factoryIds: facs.map((f) => f.id), x: this.milli(p.x), y: this.milli(p.y) });
@@ -372,8 +406,15 @@ export class Controller {
       return true;
     }
     if (cmd === 'patrol') {
-      this.ctx.submit({ type: 'patrol', ids, x: this.milli(p.x), y: this.milli(p.y), queued });
+      // Shift bilan bosilgan har nuqta (va undan keyingi yakuniy nuqta) shu marshrutga qo'shiladi (queued)
+      const m = this.mode;
+      const added = m.kind === 'target' && m.cmd === 'patrol' ? m.added : 0;
+      this.ctx.submit({ type: 'patrol', ids, x: this.milli(p.x), y: this.milli(p.y), queued: queued || added > 0 });
       r.addPing(p.x, p.y, 'move');
+      if (m.kind === 'target' && m.cmd === 'patrol') {
+        m.added++;
+        this.onModeChange();
+      }
       return true;
     }
     // guard
@@ -415,7 +456,7 @@ export class Controller {
       );
       return;
     }
-    const facs = this.selFactories();
+    const facs = this.selRallyFactories();
     if (facs.length) {
       const p = this.clampWorld(wx, wy);
       this.ctx.submit({ type: 'rally', factoryIds: facs.map((f) => f.id), x: this.milli(p.x), y: this.milli(p.y) });
@@ -500,7 +541,7 @@ export class Controller {
     },
     longPress: (sx, sy) => {
       if (this.mode.kind !== 'none') return;
-      if (this.selUnits().length || this.selFactories().length) this.contextOrder(sx, sy, false, true, true);
+      if (this.selUnits().length || this.selRallyFactories().length) this.contextOrder(sx, sy, false, true, true);
     },
     hover: (sx, sy, touch) => {
       if (sx < 0) {
@@ -556,7 +597,7 @@ export class Controller {
 
     // Chap tugma / tap: bo'sh joy — yurish, dushman — hamma tanlanganlar unga hujum qiladi
     // (Shift — navbatga qo'shish). Tanlovni bekor qilish — o'ng tugma yoki Esc.
-    if (this.selUnits().length || this.selFactories().length) {
+    if (this.selUnits().length || this.selRallyFactories().length) {
       this.contextOrder(sx, sy, mods.shift, touch);
       return;
     }

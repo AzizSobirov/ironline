@@ -5,7 +5,7 @@ import type { Controller } from './controller';
 import { LOCAL_TEAM, TEAM_CSS, type GameCtx } from './ctx';
 import { fmtNum, h, setAttr, setClass, setStyle, setText } from './dom';
 import { UI_ICONS, defIcon } from './icons';
-import { weaponSummary } from './tooltip';
+import { healSummary, weaponSummary } from './tooltip';
 
 const STANCES: { id: Stance; label: string; icon: string }[] = [
   { id: 'aggressive', label: 'Agressiv', icon: UI_ICONS.aggressive },
@@ -147,9 +147,12 @@ export class SelectionPanel {
     if (d.weapon) {
       const ws = weaponSummary(d.weapon);
       chips.append(chip('Nishon', ws.targets), chip('Masofa', ws.range), chip('DPS', ws.dps));
+      if (ws.vsBuilding) chips.append(chip('Binolarga', ws.vsBuilding));
     }
-    if (d.armor > 0) chips.append(chip('Zirh', `${d.armor}%`));
+    if (d.armor > 0) chips.append(chip('Zirh', String(d.armor)));
     if (d.income > 0) chips.append(chip('Daromad', `+${d.income}/s`));
+    const heal = healSummary(d);
+    if (heal) chips.append(chip("Ta'mirlash", heal));
     if (chips.childElementCount) this.info.append(chips);
     if (own && d.category === 'building' && d.builds.length) {
       this.queueEl = h('div', { class: 'sp-queue', 'aria-label': 'Ishlab chiqarish navbati' });
@@ -170,7 +173,10 @@ export class SelectionPanel {
     if (this.status) {
       let s = '';
       if (!w.isComplete(e)) s = `Qurilmoqda ${Math.floor((e.built / Math.max(1, d.buildTime)) * 100)}%`;
-      else if (e.queue.length) s = `Navbatda: ${e.queue.length}`;
+      else if (e.queue.length && getDef(e.queue[0].defId).upgradeFrom) {
+        const q = e.queue[0];
+        s = `Yaxshilanmoqda ${Math.floor((q.progress / Math.max(1, getDef(q.defId).buildTime)) * 100)}%`;
+      } else if (e.queue.length) s = `Navbatda: ${e.queue.length}`;
       setText(this.status, s);
     }
     if (this.queueEl) {

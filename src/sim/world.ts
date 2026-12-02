@@ -42,6 +42,15 @@ const CHASE_EXTRA = 3000; // bo'sh agressiv birlik: range + shuncha masofada nis
 const LEASH = 6000; // bo'sh birlik uyidan shuncha uzoqlashadi
 const ATTACK_MOVE_EXTRA = 4000;
 const GUARD_FOLLOW = 3000;
+const GUARD_RADIUS = 9000; // qo'riqchi shu radiusda (qo'riqlanayotgan ob'ektdan) dushmanga hujum qiladi
+const GUARD_ATTACKER_EXTRA = 6000; // oxirgi hujumchi: qo'riqchi sight + shuncha masofagacha (ob'ektdan)
+const ATTACKER_MEMORY = 100; // tik: oxirgi hujumchi shuncha vaqt "yangi" hisoblanadi (~5 s)
+const FOLLOW_DIST = 3000; // otolmaydigan birlik attack buyrug'ida nishondan shuncha masofada ergashadi
+const MAX_PATROL_PTS = 16;
+// Qo'riqchilar atrofga yoyilishi uchun 8 yo'nalish (x1000; diagonal ~ 707)
+const SPREAD_DIRS: ReadonlyArray<readonly [number, number]> = [
+  [1000, 0], [0, 1000], [-1000, 0], [0, -1000], [707, 707], [-707, 707], [-707, -707], [707, -707],
+];
 const RETARGET_TICKS = 8;
 const MAX_BUILDING_RADIUS = 1500;
 const MAX_UNIT_RADIUS = 800;
@@ -97,12 +106,17 @@ export interface SimEntity extends Entity {
   healTargets: number[];
   /** Ta'mirlash maskani: yordam berayotgan bino (qurilish/ta'mir) id'si, 0 = yo'q. Har HEAL_PERIOD tikda yangilanadi. */
   assistId: number;
+  /** Oxirgi marta zarar bergan dushman id'si (0 = yo'q) va o'sha tik. Qo'riqchilar shunga javob beradi. */
+  lastAttackerId: number;
+  lastAttackedAt: number;
 }
 
 /** Ichki snaryad: binolarga zarar ko'paytiruvchisi bilan (render e'tiborsiz qoldiradi). */
 interface SimProjectile extends Projectile {
   /** vsBuilding foizi (100 = oddiy). */
   bld: number;
+  /** Otgan ob'ekt id'si (oxirgi hujumchini kuzatish uchun). */
+  src: number;
 }
 
 interface Slot {
@@ -296,6 +310,11 @@ export class World implements WorldView {
       h.add(e.cd);
       h.add(e.path.length);
       h.add(ORDER_CODE[e.order.type]);
+      if (e.order.type === 'patrol') {
+        h.add(e.order.i);
+        h.add(e.order.pts.length);
+      }
+      h.add(e.lastAttackerId);
       h.add(e.orderQueue.length);
       h.add(e.targetId);
       h.add(e.queue.length);
@@ -423,6 +442,8 @@ export class World implements WorldView {
       hurtAt: -1_000_000,
       healTargets: [],
       assistId: 0,
+      lastAttackerId: 0,
+      lastAttackedAt: -1_000_000,
     };
   }
 
@@ -573,6 +594,7 @@ export class World implements WorldView {
         const units = this.own(team, c.ids).filter((e) => !e.building);
         if (!units.length) return;
         const slots = this.assignSlots(units, tileOf(c.x), tileOf(c.y));
+        const queued = !!c.queued;
         for (let i = 0; i < units.length; i++) {
           const e = units[i];
           const sx = slots[i].tx * TILE + 500;
@@ -580,8 +602,20 @@ export class World implements WorldView {
           let o: Order;
           if (c.type === 'move') o = { type: 'move', x: sx, y: sy, cx: c.x, cy: c.y };
           else if (c.type === 'attackMove') o = { type: 'attackMove', x: sx, y: sy, cx: c.x, cy: c.y };
-          else o = { type: 'patrol', x1: e.x, y1: e.y, x2: sx, y2: sy, leg: 1 };
-          this.issue(e, o, !!c.queued);
+          else {
+            if (queued) {
+              // Shift: oxirgi buyruq patrul bo'lsa — marshrutga yangi nuqta qo'shiladi
+              const last = e.orderQueue.length ? e.orderQueue[e.orderQueue.length - 1] : e.order;
+              if (last.type === 'patrol') {
+                if (last.pts.length < MAX_PATROL_PTS) last.pts.push({ x: sx, y: sy });
+                continue;
+              }
+            }
+            // yangi marshrut: boshlanish — hozirgi joy (yoki navbatdagi oldingi buyruq tugaydigan joy)
+            const from = queued && e.order.type !== 'idle' ? this.orderEnd(e) : { x: e.x, y: e.y };
+            o = { type: 'patrol', pts: [from, { x: sx, y: sy }], i: 1 };
+          }
+          this.issue(e, o, queued);
         }
         return;
       }
@@ -590,14 +624,15 @@ export class World implements WorldView {
         if (!t || t.hp <= 0 || !this.isEnemy(team, t.team)) return;
         for (const e of this.own(team, c.ids)) {
           const w = e.d.weapon;
-          if (!w || !this.canHit(w, t)) continue;
           if (e.building) {
+            if (!w || !this.canHit(w, t)) continue;
             if (this.complete(e)) {
               e.order = { type: 'attack', targetId: t.id };
               e.targetId = t.id;
             }
             continue;
           }
+          // otolmaydigan birlik ham buyruqni oladi: nishonga ergashadi (attackBehavior)
           this.issue(e, { type: 'attack', targetId: t.id }, !!c.queued);
         }
         return;
@@ -749,6 +784,33 @@ export class World implements WorldView {
     this.startOrder(e);
   }
 
+  /** Navbatdagi oxirgi buyruq tugaydigan taxminiy joy (navbatli patrul boshlanishi uchun). */
+  private orderEnd(e: SimEntity): { x: number; y: number } {
+    const o = e.orderQueue.length ? e.orderQueue[e.orderQueue.length - 1] : e.order;
+    switch (o.type) {
+      case 'move':
+      case 'attackMove':
+        return { x: o.x, y: o.y };
+      case 'patrol': {
+        const p = o.pts[o.pts.length - 1];
+        return { x: p.x, y: p.y };
+      }
+      case 'build': {
+        const d = DEFS[o.defId];
+        const s = d ? d.size : 1;
+        return { x: o.tx * TILE + s * 500, y: o.ty * TILE + s * 500 };
+      }
+      case 'attack':
+      case 'repair':
+      case 'guard': {
+        const t = this.entityById(o.targetId);
+        return t ? { x: t.x, y: t.y } : { x: e.x, y: e.y };
+      }
+      default:
+        return { x: e.x, y: e.y };
+    }
+  }
+
   private nextOrder(e: SimEntity): void {
     e.order = e.orderQueue.shift() ?? { type: 'idle' };
     this.startOrder(e);
@@ -767,10 +829,16 @@ export class World implements WorldView {
       case 'attackMove':
         this.setGoal(e, o.x, o.y);
         break;
-      case 'patrol':
-        if (o.leg === 1) this.setGoal(e, o.x2, o.y2);
-        else this.setGoal(e, o.x1, o.y1);
+      case 'patrol': {
+        if (!o.pts.length) {
+          this.nextOrder(e);
+          return;
+        }
+        if (o.i < 0 || o.i >= o.pts.length) o.i = 0;
+        const p = o.pts[o.i];
+        this.setGoal(e, p.x, p.y);
         break;
+      }
       case 'attack':
         e.targetId = o.targetId;
         break;
@@ -986,8 +1054,13 @@ export class World implements WorldView {
       dx = o.x;
       dy = o.y;
     } else if (o.type === 'patrol') {
-      dx = o.leg === 1 ? o.x2 : o.x1;
-      dy = o.leg === 1 ? o.y2 : o.y1;
+      const p = o.pts[o.i];
+      if (!p) {
+        this.nextOrder(e);
+        return;
+      }
+      dx = p.x;
+      dy = p.y;
     } else return;
     const w = e.d.weapon;
     if (w && e.stance !== 'passive') {
@@ -1016,8 +1089,10 @@ export class World implements WorldView {
         this.nextOrder(e);
         return;
       }
-      o.leg = o.leg === 1 ? 0 : 1;
-      this.setGoal(e, o.leg === 1 ? o.x2 : o.x1, o.leg === 1 ? o.y2 : o.y1);
+      // keyingi nuqta (oxirgisidan keyin boshiga — aylanma marshrut)
+      o.i = (o.i + 1) % o.pts.length;
+      const p = o.pts[o.i];
+      this.setGoal(e, p.x, p.y);
       return;
     }
     this.setGoal(e, dx, dy);
@@ -1027,9 +1102,13 @@ export class World implements WorldView {
     if (e.order.type !== 'attack') return;
     const w = e.d.weapon;
     const t = this.entityById(e.order.targetId);
-    if (!w || !t || !this.validTarget(e, w, t)) {
+    if (!t || t.hp <= 0 || !this.isEnemy(e.team, t.team)) {
       e.targetId = 0;
       this.nextOrder(e);
+      return;
+    }
+    if (!w || !this.canHit(w, t)) {
+      this.followBehavior(e, w, t);
       return;
     }
     e.targetId = t.id;
@@ -1038,6 +1117,21 @@ export class World implements WorldView {
       return;
     }
     this.engageMove(e, w, t);
+  }
+
+  /**
+   * Nishonni ura olmaydigan birlik (qurolsiz yoki havo/yer mos emas) attack buyrug'ida: nishonga
+   * ergashadi va FOLLOW_DIST masofada to'xtaydi; quroli bo'lsa, yo'lda o'z masofasidagi mos nishonlarga otadi.
+   */
+  private followBehavior(e: SimEntity, w: WeaponDef | undefined, t: SimEntity): void {
+    if (w && e.stance !== 'passive') {
+      const o = this.acquire(e, w, w.range);
+      e.targetId = o ? o.id : 0;
+    } else e.targetId = 0;
+    const d = dist(e.x, e.y, t.x, t.y);
+    const near = FOLLOW_DIST + t.d.radius;
+    if (d > near) this.chase(e, t.x, t.y);
+    else if (e.hasGoal && d <= near - 1000) this.clearGoal(e);
   }
 
   /** Nishonga yaqinlashish (yoki minRange'dan kichik bo'lsa — uzoqlashish). */
@@ -1225,8 +1319,20 @@ export class World implements WorldView {
     }
     const w = e.d.weapon;
     if (w && e.stance !== 'passive') {
-      const t = this.acquire(e, w, Math.min(Math.max(e.d.sight, w.range), w.range + CHASE_EXTRA));
-      if (t && dist(t.x, t.y, g.x, g.y) <= 9000) {
+      let t = this.acquire(e, w, Math.min(Math.max(e.d.sight, w.range), w.range + CHASE_EXTRA));
+      if (t && dist(t.x, t.y, g.x, g.y) > GUARD_RADIUS) t = null;
+      if (!t) {
+        // qo'riqlanayotgan ob'ektga uzoqdan hujum qilayotgan dushman (masalan, artilleriya)
+        const a = g.lastAttackerId && this.tick - g.lastAttackedAt <= ATTACKER_MEMORY ? this.entityById(g.lastAttackerId) : undefined;
+        if (a && this.validTarget(e, w, a) && dist(a.x, a.y, g.x, g.y) <= e.d.sight + GUARD_ATTACKER_EXTRA) t = a;
+        // allaqachon quvilayotgan hujumchi: xotira tugaguncha emas, u yaroqli va yaqin ekan davom etamiz
+        if (!t && e.targetId) {
+          const c = this.entityById(e.targetId);
+          if (c && this.validTarget(e, w, c) && c.id === g.lastAttackerId && dist(c.x, c.y, g.x, g.y) <= e.d.sight + GUARD_ATTACKER_EXTRA)
+            t = c;
+        }
+      }
+      if (t) {
         e.targetId = t.id;
         if (this.inRange(e, w, t)) {
           if (e.hasGoal) this.clearGoal(e);
@@ -1235,10 +1341,22 @@ export class World implements WorldView {
       }
       e.targetId = 0;
     }
-    const d = dist(e.x, e.y, g.x, g.y);
+    // qo'riqlanayotgan ob'ekt atrofida har qo'riqchi o'z joyida (id bo'yicha yo'nalish)
+    const dir = SPREAD_DIRS[e.id % SPREAD_DIRS.length];
+    const R = g.d.radius + e.d.radius + 1200;
+    const m = this.map;
+    let px = clamp(g.x + idiv(dir[0] * R, 1000), 0, m.w * TILE - 1);
+    let py = clamp(g.y + idiv(dir[1] * R, 1000), 0, m.h * TILE - 1);
+    if (!e.air && !m.passable(e.d.move, tileOf(px), tileOf(py))) {
+      px = g.x;
+      py = g.y;
+    }
+    const dg = dist(e.x, e.y, g.x, g.y);
     const near = GUARD_FOLLOW + g.d.radius;
-    if (d > near) this.chase(e, g.x, g.y);
-    else if (e.hasGoal && d <= near - 1000) this.clearGoal(e);
+    const dp = dist(e.x, e.y, px, py);
+    // yetib bo'lmasa (olomon) va baribir yaqin bo'lsak — qayta-qayta yo'l izlamaymiz
+    if (dp > 1500 && !(e.arrived && !e.hasGoal && dg <= near)) this.chase(e, px, py);
+    else if (e.hasGoal && dp <= 600) this.clearGoal(e);
   }
 
   // =================================================================== nishon
@@ -1333,8 +1451,8 @@ export class World implements WorldView {
     this.ev.push({ type: 'shot', team: e.team, kind: w.projectile, x1: e.x, y1: e.y, x2: t.x, y2: t.y });
     const bld = w.vsBuilding ?? 100;
     if (w.speed <= 0) {
-      this.damage(t, w.damage, bld);
-      if (w.splash > 0) this.splash(e.team, t.x, t.y, w.splash, w.damage, w.targetsAir, w.targetsGround, t.id, bld);
+      this.damage(t, w.damage, bld, e.id);
+      if (w.splash > 0) this.splash(e.team, t.x, t.y, w.splash, w.damage, w.targetsAir, w.targetsGround, t.id, bld, e.id);
       this.ev.push({ type: 'hit', x: t.x, y: t.y, splash: w.splash, team: e.team });
       return;
     }
@@ -1355,6 +1473,7 @@ export class World implements WorldView {
       hitsAir: w.targetsAir,
       hitsGround: w.targetsGround,
       bld,
+      src: e.id,
     });
   }
 
@@ -1391,17 +1510,17 @@ export class World implements WorldView {
       if (t && t.hp > 0 && (t.air ? p.hitsAir : p.hitsGround)) {
         const ok = p.kind === 'missile' || dist(t.x, t.y, p.x, p.y) <= t.d.radius + 300;
         if (ok) {
-          this.damage(t, p.damage, p.bld);
+          this.damage(t, p.damage, p.bld, p.src);
           directId = t.id;
         }
       }
     }
-    if (p.splash > 0) this.splash(p.team, p.x, p.y, p.splash, p.damage, p.hitsAir, p.hitsGround, directId, p.bld);
+    if (p.splash > 0) this.splash(p.team, p.x, p.y, p.splash, p.damage, p.hitsAir, p.hitsGround, directId, p.bld, p.src);
     this.ev.push({ type: 'hit', x: p.x, y: p.y, splash: p.splash, team: p.team });
   }
 
   /** Portlash: faqat dushmanlarga, chiziqli kamayish bilan. */
-  private splash(team: number, x: number, y: number, r: number, dmg: number, air: boolean, ground: boolean, exclude: number, bld: number): void {
+  private splash(team: number, x: number, y: number, r: number, dmg: number, air: boolean, ground: boolean, exclude: number, bld: number, src: number): void {
     const out: number[] = [];
     this.tgrid.query(x, y, r + MAX_BUILDING_RADIUS, out);
     const es = this.entities;
@@ -1412,17 +1531,21 @@ export class World implements WorldView {
       const d = Math.max(0, dist(x, y, t.x, t.y) - t.d.radius);
       if (d >= r) continue;
       const v = idiv(dmg * (r - d), r);
-      if (v > 0) this.damage(t, v, bld);
+      if (v > 0) this.damage(t, v, bld, src);
     }
   }
 
   /** Zarar: binoga vsBuilding ko'paytiruvchisi, keyin qat'iy (flat) zirh (kamida 20% o'tadi). */
-  private damage(t: SimEntity, raw: number, bld: number): void {
+  private damage(t: SimEntity, raw: number, bld: number, src: number): void {
     if (t.hp <= 0) return;
     const r = t.building && bld !== 100 ? idiv(raw * bld, 100) : raw;
     const dmg = armorDamage(r, t.d.armor);
     t.hp -= dmg;
     t.hurtAt = this.tick;
+    if (src) {
+      t.lastAttackerId = src;
+      t.lastAttackedAt = this.tick;
+    }
     if (this.tick - this.lastUnderAttack[t.team] >= UNDER_ATTACK_THROTTLE) {
       this.lastUnderAttack[t.team] = this.tick;
       this.ev.push({ type: 'underAttack', team: t.team, x: t.x, y: t.y });
@@ -1615,6 +1738,9 @@ export class World implements WorldView {
       let ty: number;
       const ctx = tileOf(e.x);
       const cty = tileOf(e.y);
+      // oraliq nuqta tile'iga kirgan bo'lsak — u o'tildi (markaziga intilish shart emas: bir nuqtaga
+      // yig'ilgan 3+ birlik itarishda markaz atrofida aylanib qolardi)
+      if (e.path.length > 1 && e.path[0] === cty * w + ctx) e.path.shift();
       if (e.path.length) {
         const next = e.path[0];
         if (!m.passableIdx(e.d.move, next)) {
@@ -1789,6 +1915,7 @@ export class World implements WorldView {
       ((o.type === 'attack' || o.type === 'repair' || o.type === 'guard') && dead.has(o.targetId)) ||
       (o.type === 'build' && o.siteId !== 0 && dead.has(o.siteId));
     for (const e of es) {
+      if (e.lastAttackerId && dead.has(e.lastAttackerId)) e.lastAttackerId = 0;
       if (e.targetId && dead.has(e.targetId)) {
         e.targetId = 0;
         e.retargetAt = this.tick;
