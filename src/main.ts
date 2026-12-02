@@ -309,6 +309,12 @@ async function main(): Promise<void> {
       setLobby({ rooms, lobby: null });
     };
     n.onLobby = (l) => {
+      if (typeof l.roomId !== 'number') {
+        // Eski (xonasiz) server versiyasi
+        netClose();
+        setLobby({ status: 'error', error: "Server eski versiyada. Xost kompyuterda serverni to'xtatib (Ctrl+C), `npm run server` ni qayta ishga tushiring." });
+        return;
+      }
       if (l.config && !n.isHost) lobbyConfig = l.config;
       for (const p of l.players) nameOf.set(p.team, p.name);
       if (!inNetGame()) setLobby({ lobby: l, error: undefined });

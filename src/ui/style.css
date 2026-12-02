@@ -779,3 +779,7 @@ kbd {
 .tb-perf .perf-item[data-q='warn'] .perf-val { color: #f2c84b; }
 .tb-perf .perf-item[data-q='bad'] .perf-val { color: #ff5a4a; }
 @media (max-width: 760px) { .tb-perf .perf-item:nth-child(2) { display: none; } }
+
+/* lobby: kim va qaysi serverga ulangan */
+.net-who { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.net-who-edit { min-height: 30px; padding: 0 10px; font-size: 12px; }

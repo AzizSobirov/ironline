@@ -131,10 +131,17 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
     }
   });
   const roomList = h('div', { class: 'room-list', role: 'list', 'aria-label': 'Xonalar' });
+  const whoText = h('span', { class: 'net-who-text' });
+  const editBtn = h('button', { class: 'btn btn-quiet net-who-edit', type: 'button' }, "O'zgartirish");
+  editBtn.addEventListener('click', () => {
+    editing = true;
+    update(view);
+  });
   const roomsView = h(
     'div',
     null,
-    field('Xonalar', roomList),
+    h('p', { class: 'net-who' }, whoText, editBtn),
+    field('Faol xonalar', roomList),
     field('Yangi xona', h('div', { class: 'room-create' }, roomNameIn, createBtn)),
     roomsErrLine,
     h('div', { class: 'screen-actions' }, h('button', { class: 'btn', type: 'button', onclick: back }, 'Uzilish')),
@@ -145,6 +152,10 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
     const active = document.activeElement as HTMLElement | null;
     const focusId = active && roomList.contains(active) ? active.dataset.roomId : undefined;
     const rooms = view.rooms ?? [];
+    if (view.status !== 'connected') {
+      roomList.replaceChildren(h('p', { class: 'room-empty' }, 'Serverga ulanmoqda…'));
+      return;
+    }
     if (rooms.length === 0) {
       roomList.replaceChildren(h('p', { class: 'room-empty' }, "Hozircha xona yo'q. Birinchi bo'lib yarating!"));
       return;
@@ -368,10 +379,16 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
   // ---------------------------------------------------------------- holatni qo'llash
   type Phase = 'form' | 'rooms' | 'room';
   let phase: Phase | null = null;
+  let editing = false; // ism/manzilni o'zgartirish formasi ochiq
   const update = (v: LobbyView): void => {
+    if (v.status === 'connected' && view.status !== 'connected') editing = false; // yangi ulanish muvaffaqiyatli
     view = v;
     const connected = v.status === 'connected';
-    const next: Phase = !connected ? 'form' : v.lobby ? 'room' : 'rooms';
+    // Forma faqat xatoda yoki "O'zgartirish" bosilganda; ulanayotganda xonalar oynasi "Ulanmoqda…" bilan
+    const next: Phase = editing || v.status === 'error' ? 'form' : connected && v.lobby ? 'room' : 'rooms';
+    whoText.textContent = `${loadName()} · ${loadAddr()}`;
+    createBtn.disabled = !connected;
+    roomNameIn.disabled = !connected;
     form.hidden = next !== 'form';
     roomsView.hidden = next !== 'rooms';
     room.hidden = next !== 'room';
@@ -379,7 +396,7 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
 
     const connecting = v.status === 'connecting';
     connectBtn.disabled = connecting;
-    connectBtn.textContent = connecting ? 'Ulanmoqda…' : 'Ulanish';
+    connectBtn.textContent = connecting ? 'Ulanmoqda…' : v.status === 'error' ? 'Qayta urinish' : 'Ulanish';
     nameIn.disabled = connecting;
     addrIn.disabled = connecting;
     const err = v.status === 'error' ? v.error || "Ulanib bo'lmadi." : v.error || '';
@@ -402,6 +419,8 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
     else room.querySelector<HTMLElement>('.btn-primary, button')?.focus({ preventScroll: true });
   };
   update(initial);
+  // "Tarmoq o'yini" bosilganda darhol saqlangan ism/manzil bilan ulanamiz — foydalanuvchi to'g'ri xonalar ro'yxatini ko'radi
+  if (initial.status === 'idle') connect();
 
   return { el, update, focus };
 }
