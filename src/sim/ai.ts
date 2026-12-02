@@ -1,0 +1,997 @@
+// Kompyuter o'yinchisi (AI). World.step ichida har tikda chaqiriladi va faqat Command qaytaradi.
+// Lockstep uchun qat'iy deterministik: Math.random yo'q (faqat seed'li Rng), float qarorlar yo'q,
+// ob'ektlar id tartibida ko'riladi, dunyo faqat WorldView orqali o'qiladi.
+import { getDef } from './defs';
+import { Rng, TILE, idiv } from './math';
+import type { AiLevel, Command, Entity, WorldView } from './types';
+import { paramsFor, type AiParams } from './ai/params';
+import { findSpot, type Lane } from './ai/placement';
+
+const MIN = 1200; // 1 daqiqa = 1200 tik
+/** HQ qurolining "armiya qiymati" ekvivalenti (kredit). */
+const HQ_GUN_VALUE = 500;
+/** To'lqin bitta nishonga shuncha tikdan ko'p urinmaydi. */
+const TARGET_TIMEOUT = 2 * MIN;
+
+interface Pending {
+  defId: string;
+  tx: number;
+  ty: number;
+  tick: number;
+}
+
+interface Dest {
+  key: number;
+  tick: number;
+}
+
+/** Bir "o'ylash" uchun dunyo kesimi. */
+interface Snap {
+  credits: number;
+  hq: Entity | null;
+  builders: Entity[];
+  landF: Entity[];
+  airF: Entity[];
+  labs: Entity[];
+  extractors: Entity[];
+  turrets: Entity[];
+  aaTurrets: Entity[];
+  bays: Entity[];
+  /** Tayyor, navbati bo'sh oddiy ekstraktorlar (T2 ga yangilash mumkin). */
+  upgradable: Entity[];
+  /** Hozir yangilanayotgan ekstraktorlar soni. */
+  upgrading: number;
+  buildings: Entity[];
+  sites: Entity[];
+  army: Entity[];
+  unitCounts: Map<string, number>;
+  queued: Map<string, number>;
+  enemyHqs: Entity[];
+  enemyBuildings: Entity[];
+  /** Qurolli dushmanlar (birlik + turret + HQ) — xavf manbalari. */
+  enemyThreats: Entity[];
+  enemyUnits: Entity[];
+  enemyAir: number;
+  /** Dushman havo birliklari qiymati. */
+  enemyAirV: number;
+  enemyDefense: number;
+  /** Dushman qurolli birliklarining umumiy qiymati. */
+  enemyArmyV: number;
+  /** Dushman quruqlik tarkibi (qiymat): yengil (razvedka/yengil tank/hover), og'ir (og'ir tank/titan), yumshoq (artilleriya/zenit). */
+  enemyLightV: number;
+  enemyHeavyV: number;
+  enemySoftV: number;
+  /** Dushman yer-qurolli binolari qiymati (turretlar + HQ quroli). */
+  enemyStaticV: number;
+}
+
+function d2(ax: number, ay: number, bx: number, by: number): number {
+  const dx = ax - bx;
+  const dy = ay - by;
+  return dx * dx + dy * dy;
+}
+
+function isqrtSmall(n: number): number {
+  if (n <= 0) return 0;
+  let r = Math.floor(Math.sqrt(n));
+  while (r * r > n) r--;
+  while ((r + 1) * (r + 1) <= n) r++;
+  return r;
+}
+
+/** Sog'lig'iga qarab birlik qiymati (kredit). */
+function valueOf(e: Entity): number {
+  const d = getDef(e.defId);
+  return idiv(d.cost * Math.max(0, e.hp), d.hp);
+}
+
+function clampPct(v: number): number {
+  return v < 0 ? 0 : v > 100 ? 100 : v;
+}
+
+function isArmed(e: Entity): boolean {
+  return getDef(e.defId).weapon !== undefined;
+}
+
+/** Kompyuter o'yinchisi. World.step ichida har tikda chaqiriladi; faqat Command qaytaradi. Deterministik bo'lishi shart. */
+export class AiController {
+  private readonly p: AiParams;
+  private readonly rng: Rng;
+  private readonly phase: number;
+
+  // geometriya (HQ va dushman yo'nalishi bo'yicha)
+  private geoKey = -1;
+  private gatherX = 0;
+  private gatherY = 0;
+  private dirX = 0; // birlik vektor * 1000
+  private dirY = 0;
+  private lanes: Lane[] = [];
+  private resourceTiles: Set<number> | null = null;
+
+  // xotira
+  private readonly pending = new Map<number, Pending>();
+  private readonly bad = new Set<number>();
+  private badClearTick = 0;
+  private readonly dest = new Map<number, Dest>();
+  private readonly wave = new Set<number>();
+  private waveStart = 0;
+  private waveTargetId = 0;
+  /** Joriy nishon tanlangan tik va "o'jar" nishon (uzoq vaqt yiqitilmagan — tashlab ketiladi). */
+  private waveTargetTick = 0;
+  private staleTargetId = 0;
+  private enemyAirSeen = false;
+  private lastThreatTick = -100000;
+  /** Kredit idleMoney'dan yuqori bo'lgan paytdan beri (tik), -1 = hozir emas. */
+  private richSince = -1;
+  private lastWaveEnd = 0;
+
+  private cmds: Command[] = [];
+  /** Shu o'ylashda band qilingan resurs / joylar (tile indeksi). */
+  private reserved = new Set<number>();
+
+  constructor(readonly team: number, readonly level: AiLevel, readonly seed: number) {
+    this.p = paramsFor(level);
+    this.rng = new Rng((seed ^ Math.imul(team + 1, 0x9e3779b1)) >>> 0);
+    this.phase = (team * 7 + 3) % this.p.interval;
+  }
+
+  think(w: WorldView): Command[] {
+    if (w.winner >= 0) return [];
+    if ((w.tick + this.phase) % this.p.interval !== 0) return [];
+    let me = null;
+    for (const pl of w.players) if (pl.team === this.team) me = pl;
+    if (!me || !me.alive) return [];
+
+    this.cmds = [];
+    this.reserved.clear();
+    const s = this.scan(w, me.credits);
+    if (!s.hq && s.builders.length === 0 && s.army.length === 0) return [];
+    if (s.enemyAir > 0) this.enemyAirSeen = true;
+    if (s.credits > this.p.idleMoney) {
+      if (this.richSince < 0) this.richSince = w.tick;
+    } else this.richSince = -1;
+    this.updateGeometry(w, s);
+    if (w.tick >= this.badClearTick) {
+      this.bad.clear();
+      this.badClearTick = w.tick + 4000;
+    }
+
+    this.builders(w, s);
+    this.production(w, s);
+    this.army(w, s);
+
+    if (w.tick % 600 < this.p.interval) this.cleanup(w);
+    return this.cmds;
+  }
+
+  // ------------------------------------------------------------------ kesim
+
+  private scan(w: WorldView, credits: number): Snap {
+    const s: Snap = {
+      credits,
+      hq: null,
+      builders: [],
+      landF: [],
+      airF: [],
+      labs: [],
+      extractors: [],
+      turrets: [],
+      aaTurrets: [],
+      bays: [],
+      upgradable: [],
+      upgrading: 0,
+      buildings: [],
+      sites: [],
+      army: [],
+      unitCounts: new Map(),
+      queued: new Map(),
+      enemyHqs: [],
+      enemyBuildings: [],
+      enemyThreats: [],
+      enemyUnits: [],
+      enemyAir: 0,
+      enemyAirV: 0,
+      enemyDefense: 0,
+      enemyArmyV: 0,
+      enemyLightV: 0,
+      enemyHeavyV: 0,
+      enemySoftV: 0,
+      enemyStaticV: 0,
+    };
+    for (const e of w.entities) {
+      if (e.hp <= 0) continue;
+      const d = getDef(e.defId);
+      if (e.team === this.team) {
+        if (d.category === 'building') {
+          s.buildings.push(e);
+          if (e.built < d.buildTime) s.sites.push(e);
+          switch (e.defId) {
+            case 'hq':
+              if (!s.hq) s.hq = e;
+              break;
+            case 'factory_land':
+              s.landF.push(e);
+              break;
+            case 'factory_air':
+              s.airF.push(e);
+              break;
+            case 'lab':
+              s.labs.push(e);
+              break;
+            case 'extractor':
+              s.extractors.push(e);
+              if (e.built >= d.buildTime) {
+                if (e.queue.length) s.upgrading++;
+                else s.upgradable.push(e);
+              }
+              break;
+            case 'extractor_t2':
+              s.extractors.push(e);
+              break;
+            case 'repair_bay':
+              s.bays.push(e);
+              break;
+            case 'turret':
+              s.turrets.push(e);
+              break;
+            case 'aa_turret':
+              s.aaTurrets.push(e);
+              break;
+          }
+          for (const q of e.queue) s.queued.set(q.defId, (s.queued.get(q.defId) ?? 0) + 1);
+        } else {
+          s.unitCounts.set(e.defId, (s.unitCounts.get(e.defId) ?? 0) + 1);
+          if (e.defId === 'builder') s.builders.push(e);
+          else if (d.weapon) s.army.push(e);
+        }
+      } else if (w.isEnemy(this.team, e.team)) {
+        if (d.category === 'building') {
+          s.enemyBuildings.push(e);
+          if (d.isCommander) s.enemyHqs.push(e);
+          if (d.weapon && e.built >= d.buildTime) {
+            s.enemyThreats.push(e);
+            if (!d.isCommander) s.enemyDefense++;
+            if (d.weapon.targetsGround) s.enemyStaticV += d.isCommander ? HQ_GUN_VALUE : idiv(d.cost * e.hp, d.hp);
+          }
+        } else {
+          s.enemyUnits.push(e);
+          if (d.move === 'air') {
+            s.enemyAir++;
+            s.enemyAirV += valueOf(e);
+          }
+          if (d.weapon) {
+            s.enemyThreats.push(e);
+            const v = valueOf(e);
+            s.enemyArmyV += v;
+            if (e.defId === 'scout' || e.defId === 'light_tank' || e.defId === 'hover') s.enemyLightV += v;
+            else if (e.defId === 'heavy_tank' || e.defId === 'titan') s.enemyHeavyV += v;
+            else if (e.defId === 'artillery' || e.defId === 'aa_truck') s.enemySoftV += v;
+          }
+        }
+      }
+    }
+    return s;
+  }
+
+  private count(s: Snap, defId: string): number {
+    return (s.unitCounts.get(defId) ?? 0) + (s.queued.get(defId) ?? 0);
+  }
+
+  // ------------------------------------------------------------------ geometriya
+
+  private updateGeometry(w: WorldView, s: Snap): void {
+    if (!this.resourceTiles) {
+      this.resourceTiles = new Set();
+      for (const r of w.map.resources) this.resourceTiles.add(r.ty * w.map.w + r.tx);
+    }
+    const base = s.hq ?? s.buildings[0] ?? s.builders[0] ?? s.army[0];
+    if (!base) return;
+    // eng yaqin dushman HQ (yo'q bo'lsa — boshlang'ich joy)
+    let ex = -1;
+    let ey = -1;
+    let best = Infinity;
+    for (const h of s.enemyHqs) {
+      const dd = d2(base.x, base.y, h.x, h.y);
+      if (dd < best) {
+        best = dd;
+        ex = h.x;
+        ey = h.y;
+      }
+    }
+    if (ex < 0) {
+      for (const pl of w.players) {
+        if (!pl.alive || !w.isEnemy(this.team, pl.team)) continue;
+        const st = w.map.starts[pl.team];
+        if (!st) continue;
+        const x = st.tx * TILE + 500;
+        const y = st.ty * TILE + 500;
+        const dd = d2(base.x, base.y, x, y);
+        if (dd < best) {
+          best = dd;
+          ex = x;
+          ey = y;
+        }
+      }
+    }
+    if (ex < 0) {
+      ex = w.map.w * 500;
+      ey = w.map.h * 500;
+    }
+    const key = (Math.floor(base.x / TILE) * 4096 + Math.floor(base.y / TILE)) * 8192 + Math.floor(ex / TILE) * 128 + Math.floor(ey / TILE);
+    if (key === this.geoKey) return;
+    this.geoKey = key;
+
+    let len = isqrtSmall(d2(base.x, base.y, ex, ey));
+    if (len === 0) len = 1;
+    this.dirX = idiv((ex - base.x) * 1000, len);
+    this.dirY = idiv((ey - base.y) * 1000, len);
+    const reach = Math.min(8 * TILE, idiv(len, 3));
+    const gx = base.x + idiv(this.dirX * reach, 1000);
+    const gy = base.y + idiv(this.dirY * reach, 1000);
+    const g = this.openTile(w, Math.floor(gx / TILE), Math.floor(gy / TILE));
+    this.gatherX = g.tx * TILE + 500;
+    this.gatherY = g.ty * TILE + 500;
+
+    const bx = Math.floor(base.x / TILE);
+    const by = Math.floor(base.y / TILE);
+    const far = Math.min(14 * TILE, idiv(len, 2));
+    this.lanes = [
+      {
+        x1: bx,
+        y1: by,
+        x2: Math.floor((base.x + idiv(this.dirX * far, 1000)) / TILE),
+        y2: Math.floor((base.y + idiv(this.dirY * far, 1000)) / TILE),
+        half: 1,
+      },
+    ];
+  }
+
+  /** (tx,ty) atrofidagi eng yaqin yuriladigan bo'sh tile. */
+  private openTile(w: WorldView, tx: number, ty: number): { tx: number; ty: number } {
+    const m = w.map;
+    for (let r = 0; r <= 10; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = tx + dx;
+          const y = ty + dy;
+          if (x < 1 || y < 1 || x >= m.w - 1 || y >= m.h - 1) continue;
+          const i = y * m.w + x;
+          const t = m.terrain[i];
+          if ((t === 0 || t === 3) && m.occupant[i] === 0) return { tx: x, ty: y };
+        }
+      }
+    }
+    return { tx: Math.max(1, Math.min(m.w - 2, tx)), ty: Math.max(1, Math.min(m.h - 2, ty)) };
+  }
+
+  // ------------------------------------------------------------------ quruvchilar
+
+  private builders(w: WorldView, s: Snap): void {
+    const m = w.map;
+    // band qilingan joylar va qarovdagi qurilishlar (buyruqlardan)
+    const attended = new Set<number>();
+    let structBusy = 0;
+    for (const b of s.builders) {
+      const orders = [b.order, ...b.orderQueue];
+      for (const o of orders) {
+        if (o.type === 'build') {
+          this.reserved.add(o.ty * m.w + o.tx);
+          if (o.siteId) attended.add(o.siteId);
+          const occ = m.occupant[o.ty * m.w + o.tx];
+          if (occ) attended.add(occ);
+          if (o.defId !== 'extractor') structBusy++;
+        } else if (o.type === 'repair') {
+          attended.add(o.targetId);
+        }
+      }
+    }
+
+    // HQ: quruvchi yetishmasa — ishlab chiqarish
+    const free = this.freeNodes(w, s);
+    let want = free.length >= 4 ? this.p.buildersMax : this.p.builders;
+    if (free.length === 0) want = Math.min(want, 2);
+    const have = this.count(s, 'builder');
+    if (s.hq && s.hq.queue.length === 0 && have < want && this.capLeft(w, s) > 0) {
+      this.cmds.push({ type: 'produce', factoryIds: [s.hq.id], defId: 'builder', count: 1 });
+    }
+
+    let freeIdx = 0;
+    for (const b of s.builders) {
+      const busy = b.order.type !== 'idle' || b.orderQueue.length > 0;
+      const pend = this.pending.get(b.id);
+      if (busy) continue;
+      if (pend) {
+        this.pending.delete(b.id);
+        const occ = m.occupant[pend.ty * m.w + pend.tx];
+        const ent = occ ? w.entityById(occ) : undefined;
+        if (!ent || ent.team !== this.team) this.bad.add(pend.ty * m.w + pend.tx); // joy yaramadi
+      }
+
+      // 1) tashlab ketilgan qurilish
+      let site: Entity | null = null;
+      let best = Infinity;
+      for (const st of s.sites) {
+        if (attended.has(st.id)) continue;
+        const dd = d2(b.x, b.y, st.x, st.y);
+        if (dd < best) {
+          best = dd;
+          site = st;
+        }
+      }
+      if (site) {
+        attended.add(site.id);
+        this.resume(b, site);
+        continue;
+      }
+
+      // 2) bitta quruvchi strukturaga (zavod/turret), qolganlar ekstraktorga
+      if (structBusy === 0 || (this.isRich(w) && s.credits > this.p.idleMoney * 2)) {
+        if (this.buildStructure(w, s, b)) {
+          structBusy++;
+          continue;
+        }
+      }
+
+      // 3) ekstraktor
+      let placed = false;
+      while (freeIdx < free.length) {
+        const r = free[freeIdx++];
+        const key = r.ty * m.w + r.tx;
+        if (this.reserved.has(key)) continue;
+        this.issueBuild(w, b, 'extractor', r.tx, r.ty);
+        placed = true;
+        break;
+      }
+      if (placed) continue;
+
+      // 4) ta'mirlash
+      if (this.p.repairPct > 0) {
+        let tgt: Entity | null = null;
+        best = Infinity;
+        for (const bl of s.buildings) {
+          if (bl.built < getDef(bl.defId).buildTime) continue;
+          if (attended.has(bl.id)) continue;
+          if (bl.hp * 100 >= getDef(bl.defId).hp * this.p.repairPct) continue;
+          const dd = d2(b.x, b.y, bl.x, bl.y);
+          if (dd < best) {
+            best = dd;
+            tgt = bl;
+          }
+        }
+        if (tgt) {
+          attended.add(tgt.id);
+          this.cmds.push({ type: 'repair', ids: [b.id], targetId: tgt.id });
+          continue;
+        }
+      }
+
+      // 5) uzoqda bekor turgan quruvchi — uyga
+      if (s.hq && d2(b.x, b.y, s.hq.x, s.hq.y) > 10 * TILE * 10 * TILE) {
+        const hx = s.hq.x - idiv(this.dirX * 3, 1);
+        const hy = s.hq.y - idiv(this.dirY * 3, 1);
+        this.moveUnits(w, [b], 'move', hx, hy);
+      }
+    }
+  }
+
+  /** Tugallanmagan qurilishni davom ettirish. */
+  private resume(b: Entity, site: Entity): void {
+    this.cmds.push({ type: 'repair', ids: [b.id], targetId: site.id });
+  }
+
+  private issueBuild(w: WorldView, b: Entity, defId: string, tx: number, ty: number): void {
+    this.reserved.add(ty * w.map.w + tx);
+    this.pending.set(b.id, { defId, tx, ty, tick: w.tick });
+    this.cmds.push({ type: 'build', ids: [b.id], defId, tx, ty });
+  }
+
+  private capLeft(w: WorldView, s: Snap): number {
+    let q = 0;
+    for (const [id, v] of s.queued) if (getDef(id).category === 'unit') q += v;
+    return w.unitCap - w.unitCount(this.team) - q;
+  }
+
+  /** Xavfsiz bo'sh resurs nuqtalari, HQ'ga yaqinligi bo'yicha. */
+  private freeNodes(w: WorldView, s: Snap): Array<{ tx: number; ty: number; score: number }> {
+    const m = w.map;
+    const out: Array<{ tx: number; ty: number; score: number; idx: number }> = [];
+    const base = s.hq ?? s.builders[0];
+    if (!base) return [];
+    const late = w.tick >= 10 * MIN;
+    for (let i = 0; i < m.resources.length; i++) {
+      const r = m.resources[i];
+      if (r.extractorId !== 0) continue;
+      const key = r.ty * m.w + r.tx;
+      if (this.bad.has(key)) continue;
+      if (m.occupant[key] !== 0) continue;
+      const x = r.tx * TILE + 500;
+      const y = r.ty * TILE + 500;
+      const dHome = d2(x, y, base.x, base.y);
+      const nr = this.p.nodeRange * TILE;
+      if (dHome > nr * nr) continue;
+      // dushman tomonidagi nuqtalar — faqat o'yin o'rtasidan keyin
+      let dEnemy = Infinity;
+      for (const h of s.enemyHqs) dEnemy = Math.min(dEnemy, d2(x, y, h.x, h.y));
+      if (dEnemy < 12 * TILE * 12 * TILE) continue;
+      if (!late && dEnemy < dHome) continue;
+      let danger = false;
+      for (const t of s.enemyThreats) {
+        const rr = getDef(t.defId).category === 'building' ? 9 * TILE : 8 * TILE;
+        if (d2(x, y, t.x, t.y) < rr * rr) {
+          danger = true;
+          break;
+        }
+      }
+      if (danger) continue;
+      out.push({ tx: r.tx, ty: r.ty, score: dHome, idx: i });
+    }
+    out.sort((a, b) => a.score - b.score || a.idx - b.idx);
+    return out;
+  }
+
+  // ------------------------------------------------------------------ binolar
+
+  private nextStructure(w: WorldView, s: Snap): string | null {
+    const p = this.p;
+    const t = w.tick;
+    const c = s.credits;
+    const land = s.landF.length;
+    const air = s.airF.length;
+    const ext = s.extractors.length;
+    if (land === 0) {
+      if (ext >= p.factoryAfterExtractors || t >= p.factoryAfterTick || c >= 900) return 'factory_land';
+      if (this.enemyAirSeen && s.aaTurrets.length === 0 && c >= 320) return 'aa_turret';
+      return null;
+    }
+    if (this.enemyAirSeen) {
+      const wantAa = s.enemyAir >= 2 ? Math.min(p.maxAaTurrets, 1 + idiv(s.enemyAir, 4)) : 0;
+      if (s.aaTurrets.length < wantAa) return 'aa_turret';
+    }
+    if (t >= p.turretFromTick) {
+      let wantT = Math.min(p.maxTurrets, 1 + idiv(t - p.turretFromTick, 5 * MIN));
+      if (t - this.lastThreatTick < 2 * MIN) wantT = Math.min(p.maxTurrets + 1, wantT + 1);
+      if (s.turrets.length < wantT) return 'turret';
+    }
+    // daromad o'sgan sari qo'shimcha quruqlik zavodi
+    const inc = w.incomeOf(this.team);
+    const wantLand = Math.min(p.maxLandFactories, Math.max(1, idiv(inc, p.incomePerFactory)));
+    if (land < wantLand && c >= 250) return 'factory_land';
+    if (p.repairBayFromTick > 0 && t >= p.repairBayFromTick && s.bays.length === 0 && w.isUnlocked('repair_bay', this.team)) {
+      return 'repair_bay';
+    }
+    const airOk = p.airFromTick > 0 && t >= p.airFromTick && w.isUnlocked('factory_air', this.team);
+    if (airOk && air === 0) return 'factory_air';
+    if (p.labFromTick > 0 && t >= p.labFromTick && s.labs.length === 0 && w.incomeOf(this.team) >= 32 && w.isUnlocked('lab', this.team)) {
+      return 'lab';
+    }
+    // bekor turgan pul — ishlab chiqarishni kengaytirish
+    if (this.isRich(w)) {
+      if (land < p.maxLandFactories) return 'factory_land';
+      if (airOk && air < p.maxAirFactories) return 'factory_air';
+      if (s.turrets.length < p.maxTurrets + 2) return 'turret';
+    }
+    return null;
+  }
+
+  /** Pul uzoq vaqt bekor turibdimi (30 s+). */
+  private isRich(w: WorldView): boolean {
+    return this.richSince >= 0 && w.tick - this.richSince >= 600 && w.tick >= 3 * MIN;
+  }
+
+  private buildStructure(w: WorldView, s: Snap, b: Entity): boolean {
+    const defId = this.nextStructure(w, s);
+    if (!defId || !s.hq) return false;
+    if (!w.isUnlocked(defId, this.team)) return false;
+    const hx = Math.floor(s.hq.x / TILE);
+    const hy = Math.floor(s.hq.y / TILE);
+    let ax = hx;
+    let ay = hy;
+    let maxR = 14;
+    if (defId === 'turret') {
+      // dushman tomonga, yig'ilish nuqtasidan biroz oldinda
+      ax = Math.floor((s.hq.x + idiv(this.dirX * 6, 1)) / TILE);
+      ay = Math.floor((s.hq.y + idiv(this.dirY * 6, 1)) / TILE);
+      maxR = 6;
+    } else if (defId === 'repair_bay') {
+      // yig'ilish nuqtasi yonida: qaytgan / kutayotgan armiya shu yerda davolanadi
+      ax = Math.floor(this.gatherX / TILE);
+      ay = Math.floor(this.gatherY / TILE);
+      maxR = 6;
+    } else if (defId === 'aa_turret') {
+      ax = Math.floor((s.hq.x + idiv(this.dirX * 2, 1)) / TILE);
+      ay = Math.floor((s.hq.y + idiv(this.dirY * 2, 1)) / TILE);
+      maxR = 6;
+    } else {
+      // zavodlar HQ orqasida va yonida
+      ax = Math.floor((s.hq.x - idiv(this.dirX * 2, 1)) / TILE);
+      ay = Math.floor((s.hq.y - idiv(this.dirY * 2, 1)) / TILE);
+    }
+    const spot = findSpot(w, {
+      defId,
+      team: this.team,
+      ax,
+      ay,
+      maxR,
+      lanes: this.lanes,
+      resourceTiles: this.resourceTiles ?? new Set(),
+      bad: this.badPlusReserved(),
+      margin: 1,
+    });
+    if (!spot) return false;
+    this.issueBuild(w, b, defId, spot.tx, spot.ty);
+    return true;
+  }
+
+  private badPlusReserved(): Set<number> {
+    if (this.reserved.size === 0) return this.bad;
+    const out = new Set(this.bad);
+    for (const k of this.reserved) out.add(k);
+    return out;
+  }
+
+  // ------------------------------------------------------------------ ishlab chiqarish
+
+  private production(w: WorldView, s: Snap): void {
+    // yig'ilish nuqtasi
+    const needRally: number[] = [];
+    for (const f of [...s.landF, ...s.airF, ...s.labs]) {
+      if (f.built < getDef(f.defId).buildTime) continue;
+      const r = f.rally;
+      if (!r || Math.abs(r.x - this.gatherX) > TILE || Math.abs(r.y - this.gatherY) > TILE) needRally.push(f.id);
+    }
+    if (needRally.length) this.cmds.push({ type: 'rally', factoryIds: needRally, x: this.gatherX, y: this.gatherY });
+
+    let cap = this.capLeft(w, s);
+    if (cap <= 0) return;
+    // iqtisod birinchi: erta bosqichda ekstraktorlar uchun pul qoldiramiz
+    const threatened = w.tick - this.lastThreatTick < MIN;
+    const completeExt = s.extractors.filter((e) => e.built >= getDef(e.defId).buildTime).length;
+    if (!threatened && completeExt < 2 && s.credits < 300 && w.tick < 5 * MIN) return;
+    const lowMoney = s.credits < 100;
+    // armiya chegarasi (easy): yetarli bo'lsa yangi jangovar birlik buyurtma qilinmaydi
+    let armyFull = false;
+    if (this.p.armyCapBase > 0) {
+      let v = 0;
+      for (const u of s.army) v += valueOf(u);
+      for (const [id, n] of s.queued) if (id !== 'builder' && getDef(id).category === 'unit') v += getDef(id).cost * n;
+      armyFull = v >= this.p.armyCapBase + idiv(w.tick * this.p.armyCapPerMin, MIN);
+    }
+
+    const extra = new Map<string, number>(); // shu o'ylashda navbatga qo'shilganlar
+    const add = (f: Entity, defId: string) => {
+      this.cmds.push({ type: 'produce', factoryIds: [f.id], defId, count: 1 });
+      extra.set(defId, (extra.get(defId) ?? 0) + 1);
+      s.queued.set(defId, (s.queued.get(defId) ?? 0) + 1);
+      cap--;
+    };
+
+    const qlen = lowMoney ? 1 : this.p.queueLen;
+    for (const f of s.landF) {
+      if (f.built < getDef(f.defId).buildTime || armyFull) continue;
+      for (let n = f.queue.length; n < qlen && cap > 0; n++) add(f, this.pickLand(w, s));
+    }
+    for (const f of s.airF) {
+      if (f.built < getDef(f.defId).buildTime) continue;
+      for (let n = f.queue.length; n < qlen && cap > 0; n++) add(f, this.pickAir(w, s));
+    }
+    for (const f of s.labs) {
+      if (f.built < getDef(f.defId).buildTime) continue;
+      if (f.queue.length === 0 && cap > 0 && this.count(s, 'titan') < 2 && w.isUnlocked('titan', this.team)) {
+        add(f, 'titan');
+      }
+    }
+    this.upgrades(w, s, threatened);
+  }
+
+  /** Ekstraktorlarni T2 ga yangilash: HQ'ga yaqinlari birinchi, xavfli joydagilar yo'q. */
+  private upgrades(w: WorldView, s: Snap, threatened: boolean): void {
+    const p = this.p;
+    if (p.upgradeFromTick === 0 || w.tick < p.upgradeFromTick || !s.hq) return;
+    if (s.upgrading >= p.maxUpgrading || s.upgradable.length === 0) return;
+    if (s.credits < p.upgradeMinCredits || (threatened && s.credits < p.upgradeMinCredits * 2)) return;
+    let best: Entity | null = null;
+    let bestD = Infinity;
+    for (const e of s.upgradable) {
+      let danger = false;
+      for (const t of s.enemyThreats) {
+        if (d2(e.x, e.y, t.x, t.y) < 10 * TILE * 10 * TILE) {
+          danger = true;
+          break;
+        }
+      }
+      if (danger) continue;
+      const dd = d2(e.x, e.y, s.hq.x, s.hq.y);
+      if (dd < bestD) {
+        bestD = dd;
+        best = e;
+      }
+    }
+    if (best) this.cmds.push({ type: 'produce', factoryIds: [best.id], defId: 'extractor_t2', count: 1 });
+  }
+
+  private armyCount(s: Snap): number {
+    let n = 0;
+    for (const id of ['light_tank', 'heavy_tank', 'artillery', 'aa_truck', 'gunship', 'bomber', 'interceptor', 'titan']) n += this.count(s, id);
+    return n;
+  }
+
+  /** Havo hujumiga qarshi kuch yetarlimi: AA qiymati dushman havo qiymatining ~60-80% bo'lsin. */
+  private needAa(s: Snap): boolean {
+    if (s.enemyAir === 0) return false;
+    const aaV = this.count(s, 'aa_truck') * getDef('aa_truck').cost + this.count(s, 'interceptor') * getDef('interceptor').cost + s.aaTurrets.length * 160;
+    const pct = this.level === 'easy' ? 100 : this.level === 'normal' ? 80 : 60;
+    return aaV * 100 < s.enemyAirV * pct;
+  }
+
+  private pickLand(w: WorldView, s: Snap): string {
+    if (this.needAa(s)) return 'aa_truck';
+    const total = this.armyCount(s);
+    if (
+      this.p.useArtillery &&
+      w.isUnlocked('artillery', this.team) &&
+      (s.enemyDefense >= 2 || s.enemyBuildings.length >= 10 || s.enemyHeavyV > 2500) &&
+      this.count(s, 'artillery') * 5 < total
+    ) {
+      return 'artillery';
+    }
+    if (total < 3) return 'light_tank';
+    // asosiy og'ir ulushi vaqt bilan biroz oshadi
+    let pct = Math.min(75, this.p.heavyPct + Math.min(20, idiv(w.tick, MIN)));
+    // qarshi tanlov: dushman yengil ko'p bo'lsa — og'ir (zirh), yumshoq (artilleriya/zenit) ko'p bo'lsa — yengil
+    const g = s.enemyLightV + s.enemyHeavyV + s.enemySoftV;
+    if (this.p.counterPct > 0 && g > 600) {
+      const want = clampPct(idiv((s.enemyLightV * 85 + s.enemyHeavyV * 45 + s.enemySoftV * 10) * 1, g));
+      pct += idiv((want - pct) * this.p.counterPct, 100);
+    }
+    return this.rng.int(100) < pct ? 'heavy_tank' : 'light_tank';
+  }
+
+  private pickAir(_w: WorldView, s: Snap): string {
+    if (this.needAa(s)) return 'interceptor';
+    const airN = this.count(s, 'gunship') + this.count(s, 'bomber');
+    if (this.p.useBombers && s.enemyBuildings.length >= 6 && this.count(s, 'bomber') * 3 < airN + 1) return 'bomber';
+    return 'gunship';
+  }
+
+  // ------------------------------------------------------------------ armiya
+
+  private attackThreshold(w: WorldView): number {
+    const p = this.p;
+    return Math.min(p.attackCap, p.attackBase + idiv(w.tick * p.attackPerMin, MIN));
+  }
+
+  private army(w: WorldView, s: Snap): void {
+    const alive = new Set<number>();
+    for (const u of s.army) alive.add(u.id);
+    for (const id of [...this.wave]) if (!alive.has(id)) this.wave.delete(id);
+
+    const home: Entity[] = [];
+    const wave: Entity[] = [];
+    let homeV = 0;
+    let waveV = 0;
+    for (const u of s.army) {
+      if (this.wave.has(u.id)) {
+        wave.push(u);
+        waveV += valueOf(u);
+      } else {
+        home.push(u);
+        homeV += valueOf(u);
+      }
+    }
+
+    // --- himoya: bazaga yaqin dushmanlar
+    const threat = this.findThreat(s);
+    if (threat.value > 0) {
+      this.lastThreatTick = w.tick;
+      if (wave.length && threat.value * 2 > homeV) {
+        // to'lqinni qaytaramiz
+        for (const u of wave) home.push(u);
+        homeV += waveV;
+        this.wave.clear();
+        wave.length = 0;
+        waveV = 0;
+      }
+      if (home.length) this.moveUnits(w, home, 'attackMove', threat.x, threat.y, 3);
+    } else {
+      // --- yig'ilish
+      if (home.length) this.moveUnits(w, home, 'attackMove', this.gatherX, this.gatherY);
+    }
+
+    // --- hujum
+    const thr = this.attackThreshold(w);
+    const capped = this.capLeft(w, s) <= 2;
+    // kutish cho'zilsa talab qilinadigan ustunlik asta kamayadi (tiqilib qolmaslik uchun)
+    const ratio = Math.max(70, this.p.attackRatio - idiv((w.tick - this.lastWaveEnd) * 10, MIN));
+    // himoya binolarining yarmi ham hisobga olinadi: baza hujumida himoyachi ustunlikka ega
+    const strongEnough = homeV * 100 >= (s.enemyArmyV + idiv(s.enemyStaticV, 2)) * ratio;
+    const launch = w.tick >= this.p.firstAttackTick && ((homeV >= thr && strongEnough) || (capped && homeV >= idiv(thr, 2)));
+    if (threat.value === 0 && home.length && (launch || (wave.length > 0 && this.joinWave(home, homeV, thr)))) {
+      for (const u of home) {
+        this.wave.add(u.id);
+        wave.push(u);
+        waveV += valueOf(u);
+      }
+      if (this.waveStart === 0 || waveV > this.waveStart) this.waveStart = waveV;
+      home.length = 0;
+    }
+
+    if (wave.length === 0) {
+      if (this.waveStart > 0) this.lastWaveEnd = w.tick;
+      this.waveStart = 0;
+      this.waveTargetId = 0;
+      return;
+    }
+
+    // to'lqin kuchsizlandi — qaytish
+    const late = w.tick >= 20 * MIN;
+    const regroup = late ? idiv(this.p.regroupPct, 2) : this.p.regroupPct;
+    if (waveV * 100 < this.waveStart * regroup) {
+      this.lastWaveEnd = w.tick;
+      this.wave.clear();
+      this.waveStart = 0;
+      this.waveTargetId = 0;
+      this.moveUnits(w, wave, 'attackMove', this.gatherX, this.gatherY);
+      return;
+    }
+
+    // to'lqin markazi
+    let cx = 0;
+    let cy = 0;
+    for (const u of wave) {
+      cx += u.x;
+      cy += u.y;
+    }
+    cx = idiv(cx, wave.length);
+    cy = idiv(cy, wave.length);
+
+    // mahalliy kuchlar nisbati yomon — chekinish
+    if (this.p.retreatRatio > 0) {
+      let local = 0;
+      const R = 11 * TILE;
+      for (const t of s.enemyThreats) {
+        if (d2(cx, cy, t.x, t.y) >= R * R) continue;
+        local += getDef(t.defId).category === 'building' ? (t.defId === 'hq' ? 600 : getDef(t.defId).cost) : valueOf(t);
+      }
+      if (local * 100 > waveV * this.p.retreatRatio) {
+        this.wave.clear();
+        this.waveStart = 0;
+        this.waveTargetId = 0;
+        this.lastWaveEnd = w.tick;
+        this.moveUnits(w, wave, 'attackMove', this.gatherX, this.gatherY);
+        return;
+      }
+    }
+
+    // nishon
+    let tgt = this.waveTargetId ? w.entityById(this.waveTargetId) : undefined;
+    // bir nishonga 2 daqiqadan ko'p urinish — u himoyalangan; boshqasini (kech o'yinda HQ) tanlaymiz
+    if (tgt && w.tick - this.waveTargetTick > TARGET_TIMEOUT) {
+      this.staleTargetId = tgt.id;
+      tgt = undefined;
+    }
+    if (!tgt || tgt.hp <= 0 || !w.isEnemy(this.team, tgt.team)) {
+      tgt = this.pickTarget(s, cx, cy, w.tick >= 12 * MIN, this.staleTargetId);
+      this.waveTargetId = tgt ? tgt.id : 0;
+      this.waveTargetTick = w.tick;
+    }
+    if (!tgt) {
+      this.moveUnits(w, wave, 'attackMove', this.gatherX, this.gatherY);
+      return;
+    }
+    // birga yurish: hamma nishonga yuradi, lekin markazdan ancha oldinlab ketganlar (jangda emas) markazni kutadi.
+    // (To'g'ri chiziqli oraliq nuqta tosh/suv ortiga tushib, to'lqinni oldinga-orqaga tebratardi.)
+    if (this.p.cohesion) {
+      const dc = isqrtSmall(d2(cx, cy, tgt.x, tgt.y));
+      if (dc > 10 * TILE) {
+        const lead = dc - 6 * TILE;
+        const go: Entity[] = [];
+        const wait: Entity[] = [];
+        for (const u of wave) {
+          if (u.targetId === 0 && d2(u.x, u.y, tgt.x, tgt.y) < lead * lead) wait.push(u);
+          else go.push(u);
+        }
+        if (wait.length) this.moveUnits(w, wait, 'attackMove', cx, cy, 3);
+        if (go.length) this.moveUnits(w, go, 'attackMove', tgt.x, tgt.y);
+        return;
+      }
+    }
+    this.moveUnits(w, wave, 'attackMove', tgt.x, tgt.y);
+  }
+
+  private joinWave(home: Entity[], homeV: number, thr: number): boolean {
+    if (this.p.reinforce) return home.length >= 4;
+    return homeV >= idiv(thr, 2);
+  }
+
+  /** Bazaga yaqin dushman kuchi: qiymat va eng xavfli nuqta. */
+  private findThreat(s: Snap): { value: number; x: number; y: number } {
+    let value = 0;
+    let bx = 0;
+    let by = 0;
+    let best = Infinity;
+    if (!s.hq) return { value, x: 0, y: 0 };
+    const R = this.p.defendRadius;
+    const near = 9 * TILE;
+    for (const e of s.enemyUnits) {
+      if (!isArmed(e)) continue;
+      const dh = d2(e.x, e.y, s.hq.x, s.hq.y);
+      let hit = dh < R * R;
+      if (!hit) {
+        for (const b of s.buildings) {
+          if ((b.defId === 'extractor' || b.defId === 'extractor_t2') && !this.p.defendExtractors) continue;
+          if (d2(e.x, e.y, b.x, b.y) < near * near) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (!hit) continue;
+      value += valueOf(e);
+      if (dh < best) {
+        best = dh;
+        bx = e.x;
+        by = e.y;
+      }
+    }
+    return { value, x: bx, y: by };
+  }
+
+  /** Hujum nishoni: avval ekstraktorlar, keyin HQ, keyin boshqa binolar. */
+  private pickTarget(s: Snap, cx: number, cy: number, late: boolean, skipId: number): Entity | undefined {
+    let best: Entity | undefined;
+    let bestScore = Infinity;
+    for (const b of s.enemyBuildings) {
+      if (b.id === skipId) continue;
+      let dd = isqrtSmall(d2(cx, cy, b.x, b.y));
+      // erta: iqtisodga zarba (ekstraktorlar); kech (12+ daqiqa): o'yinni tugatish uchun HQ
+      if (b.defId === 'extractor' || b.defId === 'extractor_t2') dd -= late ? 2 * TILE : 10 * TILE;
+      else if (b.defId === 'hq') dd -= late ? 30 * TILE : 5 * TILE;
+      else if (b.defId === 'turret') dd += 4 * TILE;
+      if (dd < bestScore) {
+        bestScore = dd;
+        best = b;
+      }
+    }
+    if (best) return best;
+    for (const u of s.enemyUnits) {
+      const dd = d2(cx, cy, u.x, u.y);
+      if (dd < bestScore) {
+        bestScore = dd;
+        best = u;
+      }
+    }
+    return best;
+  }
+
+  /** Guruhga buyruq; bir xil buyruqni qayta-qayta yubormaslik uchun xotira bilan. */
+  private moveUnits(w: WorldView, units: Entity[], kind: 'move' | 'attackMove', x: number, y: number, grid = 1): void {
+    const g = grid * TILE;
+    const key = (Math.floor(x / g) * 4096 + Math.floor(y / g)) * 2 + (kind === 'move' ? 1 : 0);
+    const ids: number[] = [];
+    for (const u of units) {
+      const m = this.dest.get(u.id);
+      if (m && m.key === key) {
+        // xuddi shu joyga yuborilgan; to'xtab qolgan va uzoqda bo'lsa — qayta
+        if (u.order.type !== 'idle' || w.tick - m.tick < 400) continue;
+        if (d2(u.x, u.y, x, y) < 4 * TILE * 4 * TILE) continue;
+      }
+      this.dest.set(u.id, { key, tick: w.tick });
+      ids.push(u.id);
+    }
+    if (ids.length === 0) return;
+    ids.sort((a, b) => a - b);
+    this.cmds.push({ type: kind, ids, x, y });
+  }
+
+  private cleanup(w: WorldView): void {
+    for (const id of [...this.dest.keys()]) {
+      const e = w.entityById(id);
+      if (!e || e.hp <= 0) this.dest.delete(id);
+    }
+    for (const id of [...this.pending.keys()]) {
+      const e = w.entityById(id);
+      if (!e || e.hp <= 0) this.pending.delete(id);
+    }
+  }
+}

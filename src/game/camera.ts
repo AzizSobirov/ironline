@@ -48,8 +48,19 @@ export class Camera {
     this.clamp();
   }
 
+  /** HUD egallagan ekran chetlari (piksel): xarita cheti panel ostida qolmasligi uchun. */
+  pad = { l: 0, t: 40, r: 260, b: 0 };
+
+  /** Ko'rinish xarita ichida qoladi; HUD chetlari uchun biroz ortiqcha surish mumkin. */
   clamp(): void {
-    this.cx = Math.min(this.worldW, Math.max(0, this.cx));
-    this.cy = Math.min(this.worldH, Math.max(0, this.cy));
+    const z = this.zoom;
+    const fit = (c: number, view: number, world: number, padLo: number, padHi: number): number => {
+      const lo = (view / 2 - padLo) / z;
+      const hi = world - (view / 2 - padHi) / z;
+      if (lo > hi) return world / 2; // xarita ekrandan kichik — markazga
+      return Math.min(hi, Math.max(lo, c));
+    };
+    this.cx = fit(this.cx, this.viewW, this.worldW, this.pad.l, this.pad.r);
+    this.cy = fit(this.cy, this.viewH, this.worldH, this.pad.t, this.pad.b);
   }
 }

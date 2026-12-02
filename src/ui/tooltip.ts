@@ -1,0 +1,84 @@
+// Qurish/ishlab chiqarish elementlari uchun maslahat oynasi va qurol ma'lumoti formatlash.
+import type { EntityDef, WeaponDef } from '../sim/defs';
+import { getDef } from '../sim/defs';
+import { TICKS_PER_SEC } from './ctx';
+import { fmt1, fmtNum, h } from './dom';
+
+/** Qurol: nishon turlari, masofa (tile), DPS. */
+export function weaponSummary(w: WeaponDef): { targets: string; range: string; dps: string } {
+  const t = w.targetsGround && w.targetsAir ? 'quruqlik + havo' : w.targetsAir ? 'faqat havo' : 'faqat quruqlik';
+  const range = w.minRange ? `${fmt1(w.minRange / 1000)}–${fmt1(w.range / 1000)}` : fmt1(w.range / 1000);
+  const dps = (w.damage * TICKS_PER_SEC) / Math.max(1, w.cooldown);
+  return { targets: t, range: `${range} tile`, dps: fmt1(dps) };
+}
+
+export function buildSeconds(d: EntityDef): string {
+  return `${fmt1(d.buildTime / TICKS_PER_SEC)} s`;
+}
+
+function row(label: string, value: string, cls = ''): HTMLElement {
+  return h('div', { class: `tt-row ${cls}` }, h('span', { class: 'tt-k' }, label), h('span', { class: 'tt-v' }, value));
+}
+
+export class Tooltip {
+  readonly root: HTMLElement;
+  private shownFor = '';
+
+  constructor() {
+    this.root = h('div', { class: 'tooltip', role: 'tooltip', id: 'tf-tooltip', hidden: true });
+  }
+
+  /** anchor yonida (chap tomonda, sig'masa — tepada) ko'rsatish. */
+  show(defId: string, anchor: HTMLElement, opts: { locked: boolean; affordable: boolean; hotkey: string }): void {
+    const d = getDef(defId);
+    const key = `${defId}|${opts.locked}|${opts.affordable}`;
+    if (this.shownFor !== key) {
+      this.shownFor = key;
+      const r = this.root;
+      r.replaceChildren();
+      r.append(
+        h(
+          'div',
+          { class: 'tt-head' },
+          h('span', { class: 'tt-name' }, d.name),
+          opts.hotkey ? h('kbd', null, opts.hotkey.toUpperCase()) : null,
+        ),
+        h(
+          'div',
+          { class: 'tt-meta' },
+          h('span', { class: opts.affordable ? 'tt-cost mono' : 'tt-cost mono bad' }, `${fmtNum(d.cost)} kr`),
+          h('span', { class: 'mono' }, buildSeconds(d)),
+          h('span', { class: 'mono' }, `${fmtNum(d.hp)} HP`),
+        ),
+      );
+      if (d.desc) r.append(h('p', { class: 'tt-desc' }, d.desc));
+      if (d.weapon) {
+        const w = weaponSummary(d.weapon);
+        r.append(row('Nishon', w.targets), row('Masofa', w.range, 'mono'), row('DPS', w.dps, 'mono'));
+        if (d.weapon.splash > 0) r.append(row('Portlash', `${fmt1(d.weapon.splash / 1000)} tile`, 'mono'));
+      }
+      if (d.income > 0) r.append(row('Daromad', `+${d.income}/s`, 'mono'));
+      if (d.armor > 0) r.append(row('Zirh', `${d.armor}%`, 'mono'));
+      if (d.speed > 0) r.append(row('Tezlik', `${fmt1((d.speed * TICKS_PER_SEC) / 1000)} tile/s`, 'mono'));
+      if (opts.locked && d.requires) r.append(h('div', { class: 'tt-lock' }, `Talab: ${getDef(d.requires).name}`));
+    }
+    this.root.hidden = false;
+    // Joylash (faqat ko'rsatishda o'qiladi — har kadrda emas)
+    const a = anchor.getBoundingClientRect();
+    const tw = this.root.offsetWidth;
+    const th = this.root.offsetHeight;
+    let x = a.left - tw - 8;
+    let y = a.top;
+    if (x < 8) {
+      x = Math.max(8, Math.min(window.innerWidth - tw - 8, a.left));
+      y = a.top - th - 8;
+    }
+    y = Math.max(48, Math.min(window.innerHeight - th - 8, y));
+    this.root.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  }
+
+  hide(): void {
+    this.root.hidden = true;
+    this.shownFor = '';
+  }
+}

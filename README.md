@@ -1,4 +1,4 @@
-# RTS prototip (PixiJS + deterministik sim)
+# Temir Front — RTS (PixiJS + deterministik sim)
 
 ```
 npm install
@@ -28,3 +28,10 @@ qayta o'ynab, hash'ni solishtiradi.
 
 ## Keyingi qadamlar
 Capacitor (Android), Vue lobby, resurs/qurilish, minimap, fog of war, relay server.
+
+## Boshqaruv (sichqoncha)
+- **Chap tugma:** o'z birligini tanlash; tanlov bor bo'lsa bo'sh joy — yurish, dushman — hamma tanlanganlar hujum qiladi, quruvchi + resurs nuqtasi — ekstraktor. Shift — navbatga qo'shish.
+- **Chap tugma bilan sudrash:** ramka bilan tanlash; ikki marta bosish — ekrandagi shu turdagilar.
+- **O'ng tugma:** tanlovni bekor qilish; sudrash — kamerani surish. O'rta tugma ham suradi.
+- **G'ildirak:** zoom; trackpad: ikki barmoq — surish, pinch — zoom. O'qlar va ekran cheti ham suradi.
+- **Tugmalar:** A hujum-yurish, S to'xtat, P patrul, G qo'riqla, Del×2 o'zini portlatish, Ctrl/Alt+1..9 guruh, 1..9 guruhni tanlash, Space — oxirgi hujum joyi, Esc — bekor / pauza.

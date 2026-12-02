@@ -2,40 +2,18 @@
 <html lang="uz">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <title>RTS prototip</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d1116" />
+  <title>Temir Front</title>
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #10141a; font-family: system-ui, sans-serif; }
-    #game { position: fixed; inset: 0; touch-action: none; }
-    #game canvas { display: block; touch-action: none; }
-    #hud { position: fixed; left: 0; right: 0; top: 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
-           padding: 8px 10px; color: #dfe6ee; font-size: 13px; pointer-events: none; text-shadow: 0 1px 2px #000; }
-    #hud .pill { background: rgba(10,14,20,.7); border: 1px solid #2a3340; border-radius: 6px; padding: 4px 8px; }
-    #hud button { pointer-events: auto; background: #1f2937; color: #e5ecf4; border: 1px solid #3a4658; border-radius: 6px;
-                  padding: 6px 10px; font-size: 13px; cursor: pointer; }
-    #hud button:active { background: #2b3a50; }
-    #help { position: fixed; left: 10px; bottom: 10px; color: #9fb0c3; font-size: 12px; background: rgba(10,14,20,.7);
-            border: 1px solid #2a3340; border-radius: 6px; padding: 6px 8px; pointer-events: none; max-width: 340px; line-height: 1.45; }
-    #banner { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; pointer-events: none;
-              font-size: 42px; font-weight: 700; color: #fff; text-shadow: 0 2px 8px #000; }
+    /* Birinchi kadrda oq chaqnashning oldini olish; qolgan stillar src/ui/style.css da */
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1116; }
   </style>
 </head>
 <body>
-  <div id="game"></div>
-  <div id="hud">
-    <span class="pill" id="st-units"></span>
-    <span class="pill" id="st-tick"></span>
-    <span class="pill" id="st-hash"></span>
-    <button id="btn-all">Hammasini tanlash</button>
-    <button id="btn-stop">To'xtatish</button>
-    <button id="btn-verify">Determinizmni tekshirish</button>
-    <span class="pill" id="st-verify" style="display:none"></span>
-  </div>
-  <div id="help">
-    <b>Sichqoncha:</b> chap tugma — tanlash / ramka, o'ng tugma — yurish, g'ildirak — zoom, WASD/o'qlar yoki o'rta tugma — surish<br>
-    <b>Sensor:</b> bosish — tanlash yoki yurish, bir barmoq surish — kamera, ikki barmoq — zoom
-  </div>
-  <div id="banner"></div>
+  <div id="game" aria-hidden="true"></div>
+  <div id="app"></div>
+  <noscript>O'yin uchun JavaScript kerak.</noscript>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

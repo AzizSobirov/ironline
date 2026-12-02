@@ -1,0 +1,453 @@
+// Menyu ekranlari: bosh menyu, o'yin sozlash, sozlamalar, qo'llanma, pauza, yakun.
+import { MAPS, drawPreview } from './maps';
+import type { AiLevel, GameSetup } from '../sim/types';
+import { fmtNum, fmtTime, h } from './dom';
+import { saveSettings, type Settings } from './settings';
+import type { Stats } from './stats';
+
+export const GAME_TITLE = 'Temir Front';
+
+export type ScreenName = 'menu' | 'setup' | 'settings' | 'help' | 'pause' | 'end';
+
+/** Sim'ga kirmaydigan UI sozlamalari (replay/tekshiruvga ta'sir qilmaydi). */
+export interface GameOptions {
+  /** Urush tumani. */
+  fog: boolean;
+}
+
+export interface ScreenHandlers {
+  start(setup: GameSetup, opts: GameOptions): void;
+  resume(): void;
+  restart(): void;
+  toMenu(): void;
+  verify(): { ok: boolean; ticks: number; ms: number };
+  settingsChanged(): void;
+}
+
+export interface EndInfo {
+  victory: boolean;
+  seconds: number;
+  stats: Stats;
+}
+
+const LEVELS: { id: AiLevel; label: string }[] = [
+  { id: 'easy', label: 'Oson' },
+  { id: 'normal', label: "O'rta" },
+  { id: 'hard', label: 'Qiyin' },
+];
+const CREDITS = [1000, 2000, 5000];
+
+
+/** Segmentli tanlov (radio guruh semantikasi bilan). */
+function segmented<T extends string | number>(
+  label: string,
+  options: { id: T; label: string }[],
+  value: T,
+  onChange: (v: T) => void,
+): HTMLElement {
+  const box = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': label });
+  const btns: HTMLButtonElement[] = [];
+  const sync = (v: T): void => {
+    options.forEach((o, i) => {
+      btns[i].setAttribute('aria-checked', o.id === v ? 'true' : 'false');
+      btns[i].tabIndex = o.id === v ? 0 : -1;
+    });
+  };
+  options.forEach((o, i) => {
+    const b = h('button', { class: 'seg-btn', type: 'button', role: 'radio' }, o.label);
+    b.addEventListener('click', () => {
+      sync(o.id);
+      onChange(o.id);
+    });
+    b.addEventListener('keydown', (e) => {
+      const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+      if (!d) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const j = (i + d + options.length) % options.length;
+      btns[j].focus();
+      btns[j].click();
+    });
+    btns.push(b);
+    box.append(b);
+  });
+  sync(value);
+  return box;
+}
+
+function field(label: string, control: HTMLElement, hint?: string): HTMLElement {
+  return h('div', { class: 'field' }, h('div', { class: 'field-label' }, label), control, hint ? h('div', { class: 'field-hint' }, hint) : null);
+}
+
+export class Screens {
+  readonly root: HTMLElement;
+  current: ScreenName | null = null;
+  private back: ScreenName = 'menu';
+  private setup = { opponents: 1, levels: ['normal', 'normal', 'normal'] as AiLevel[], credits: 2000, mapId: MAPS[0].id, fog: true };
+  private verifyLine: HTMLElement | null = null;
+
+  constructor(
+    private handlers: ScreenHandlers,
+    private settings: Settings,
+  ) {
+    this.root = h('div', { class: 'screens', hidden: true });
+  }
+
+  get open(): boolean {
+    return this.current !== null;
+  }
+
+  hide(): void {
+    this.current = null;
+    this.root.hidden = true;
+    this.root.replaceChildren();
+  }
+
+  show(name: ScreenName, end?: EndInfo): void {
+    if (name === 'settings' || name === 'help') this.back = this.current === 'pause' ? 'pause' : 'menu';
+    this.current = name;
+    this.root.hidden = false;
+    const fromMenu = (name === 'settings' || name === 'help') && this.back === 'menu';
+    this.root.className = `screens screens-${name}${fromMenu ? ' from-menu' : ''}`;
+    let panel: HTMLElement;
+    switch (name) {
+      case 'menu':
+        panel = this.menu();
+        break;
+      case 'setup':
+        panel = this.setupScreen();
+        break;
+      case 'settings':
+        panel = this.settingsScreen();
+        break;
+      case 'help':
+        panel = this.helpScreen();
+        break;
+      case 'pause':
+        panel = this.pauseScreen();
+        break;
+      case 'end':
+        panel = this.endScreen(end!);
+        break;
+    }
+    this.root.replaceChildren(panel);
+    const first = panel.querySelector<HTMLElement>('[data-autofocus]') ?? panel.querySelector<HTMLElement>('button');
+    first?.focus({ preventScroll: true });
+  }
+
+  /** Menyu ochiq bo'lganda klaviatura. true = ishlatildi. */
+  key(e: KeyboardEvent): boolean {
+    if (e.key !== 'Escape') return false;
+    switch (this.current) {
+      case 'pause':
+        this.handlers.resume();
+        return true;
+      case 'setup':
+        this.show('menu');
+        return true;
+      case 'settings':
+      case 'help':
+        this.show(this.back);
+        return true;
+    }
+    return false;
+  }
+
+  // ------------------------------------------------------------------- ekranlar
+
+  private menu(): HTMLElement {
+    return h(
+      'div',
+      { class: 'menu' },
+      h(
+        'div',
+        { class: 'menu-brand' },
+        h('h1', { class: 'title' }, GAME_TITLE),
+        h('div', { class: 'hazard', 'aria-hidden': 'true' }),
+        h('p', { class: 'subtitle' }, 'Real vaqtli strategiya. Baza quring, resurs yig\'ing, frontni ushlab turing.'),
+      ),
+      h(
+        'nav',
+        { class: 'menu-nav', 'aria-label': 'Bosh menyu' },
+        h('button', { class: 'btn btn-primary btn-lg', type: 'button', 'data-autofocus': true, onclick: () => this.show('setup') }, "Yangi o'yin"),
+        h('button', { class: 'btn btn-lg', type: 'button', onclick: () => this.show('help') }, "Qo'llanma"),
+        h('button', { class: 'btn btn-lg', type: 'button', onclick: () => this.show('settings') }, 'Sozlamalar'),
+      ),
+      h('p', { class: 'menu-foot mono' }, 'v0.2 · skirmish'),
+    );
+  }
+
+  private setupScreen(): HTMLElement {
+    const s = this.setup;
+    const oppRows = h('div', { class: 'opp-rows' });
+    const renderOpps = (): void => {
+      oppRows.replaceChildren();
+      for (let i = 0; i < s.opponents; i++) {
+        oppRows.append(
+          h(
+            'div',
+            { class: 'opp-row' },
+            h('span', { class: 'opp-swatch', 'data-team': String(i + 1), 'aria-hidden': 'true' }),
+            h('span', { class: 'opp-name' }, `Raqib ${i + 1}`),
+            segmented(`Raqib ${i + 1} darajasi`, LEVELS, s.levels[i], (v) => (s.levels[i] = v)),
+          ),
+        );
+      }
+    };
+    renderOpps();
+
+    // Xarita tanlash: kartalar preview bilan (o'yinchilar soniga qarab boshlang'ich joylar)
+    const mapGrid = h('div', { class: 'map-grid', role: 'radiogroup', 'aria-label': 'Xarita' });
+    const mapInfo = h('p', { class: 'map-info' });
+    const renderMaps = (): void => {
+      mapGrid.replaceChildren();
+      for (const m of MAPS) {
+        const cv = h('canvas', { class: 'map-thumb', width: 168, height: 120 }) as HTMLCanvasElement;
+        drawPreview(cv, m, s.opponents + 1);
+        const on = m.id === s.mapId;
+        mapGrid.append(
+          h(
+            'button',
+            {
+              class: `map-card${on ? ' on' : ''}`,
+              type: 'button',
+              role: 'radio',
+              'aria-checked': on ? 'true' : 'false',
+              onclick: () => {
+                s.mapId = m.id;
+                renderMaps();
+              },
+            },
+            cv,
+            h('span', { class: 'map-name' }, m.name),
+            h('span', { class: 'map-size mono' }, `${m.w}×${m.h}`),
+          ),
+        );
+      }
+      const cur = MAPS.find((m) => m.id === s.mapId) ?? MAPS[0];
+      mapInfo.textContent = cur.desc;
+    };
+    renderMaps();
+
+    const start = (): void => {
+      const players: GameSetup['players'] = [{ team: 0, ai: null }];
+      for (let i = 0; i < s.opponents; i++) players.push({ team: i + 1, ai: s.levels[i] });
+      const m = MAPS.find((x) => x.id === s.mapId) ?? MAPS[0];
+      this.handlers.start({ seed: m.seed, players, startCredits: s.credits, mapW: m.w, mapH: m.h }, { fog: s.fog });
+    };
+
+    return h(
+      'div',
+      { class: 'panel-screen' },
+      h('h2', { class: 'screen-title' }, "Yangi o'yin"),
+      field(
+        'Raqiblar soni',
+        segmented(
+          'Raqiblar soni',
+          [1, 2, 3].map((n) => ({ id: n, label: String(n) })),
+          s.opponents,
+          (v) => {
+            s.opponents = v;
+            renderOpps();
+            renderMaps();
+          },
+        ),
+      ),
+      field('Raqiblar darajasi', oppRows),
+      field(
+        "Boshlang'ich kredit",
+        segmented(
+          "Boshlang'ich kredit",
+          CREDITS.map((c) => ({ id: c, label: fmtNum(c) })),
+          s.credits,
+          (v) => (s.credits = v),
+        ),
+      ),
+      field(
+        'Tuman',
+        segmented(
+          'Urush tumani',
+          [
+            { id: 'on', label: 'Yoqilgan' },
+            { id: 'off', label: "O'chirilgan" },
+          ],
+          s.fog ? 'on' : 'off',
+          (v) => (s.fog = v === 'on'),
+        ),
+        "Yoqilganda faqat o'z qo'shinlaringiz ko'rgan joylar ochiladi.",
+      ),
+      field('Xarita', h('div', null, mapGrid, mapInfo)),
+      h(
+        'div',
+        { class: 'screen-actions' },
+        h('button', { class: 'btn', type: 'button', onclick: () => this.show('menu') }, 'Orqaga'),
+        h('button', { class: 'btn btn-primary', type: 'button', 'data-autofocus': true, onclick: start }, 'Boshlash'),
+      ),
+    );
+  }
+
+  private settingsScreen(): HTMLElement {
+    const st = this.settings;
+    const changed = (): void => {
+      saveSettings(st);
+      this.handlers.settingsChanged();
+    };
+    const toggle = (label: string, get: () => boolean, set: (v: boolean) => void): HTMLElement => {
+      const cb = h('input', { type: 'checkbox', class: 'switch' });
+      cb.checked = get();
+      cb.addEventListener('change', () => {
+        set(cb.checked);
+        changed();
+      });
+      return h('label', { class: 'toggle-row' }, h('span', null, label), cb);
+    };
+    const speedVal = h('span', { class: 'mono range-val' }, `${st.camSpeed.toFixed(1)}x`);
+    const range = h('input', { type: 'range', class: 'range', min: 0.5, max: 2, step: 0.1, value: st.camSpeed, 'aria-label': 'Kamera tezligi' });
+    range.addEventListener('input', () => {
+      st.camSpeed = Number(range.value);
+      speedVal.textContent = `${st.camSpeed.toFixed(1)}x`;
+      changed();
+    });
+    // Ovoz balandligi slayderlari (0..1, foizda ko'rsatiladi)
+    const vol = (label: string, get: () => number, set: (v: number) => void): HTMLElement => {
+      const val = h('span', { class: 'mono range-val' }, `${Math.round(get() * 100)}%`);
+      const r = h('input', { type: 'range', class: 'range', min: 0, max: 1, step: 0.05, value: get(), 'aria-label': label });
+      r.addEventListener('input', () => {
+        set(Number(r.value));
+        val.textContent = `${Math.round(get() * 100)}%`;
+        changed();
+      });
+      return h('label', { class: 'toggle-row' }, h('span', null, label), h('span', { class: 'range-wrap' }, r, val));
+    };
+    return h(
+      'div',
+      { class: 'panel-screen' },
+      h('h2', { class: 'screen-title' }, 'Sozlamalar'),
+      h(
+        'div',
+        { class: 'settings-list' },
+        toggle(
+          'Ekran chetidan surish',
+          () => st.edgeScroll,
+          (v) => (st.edgeScroll = v),
+        ),
+        h('label', { class: 'toggle-row' }, h('span', null, 'Kamera tezligi'), h('span', { class: 'range-wrap' }, range, speedVal)),
+        toggle(
+          'Tezkor tugmalarni ko\'rsatish',
+          () => st.showHotkeys,
+          (v) => (st.showHotkeys = v),
+        ),
+        toggle(
+          'Birlik chiqqani haqida xabar',
+          () => st.unitToasts,
+          (v) => (st.unitToasts = v),
+        ),
+        vol('Umumiy ovoz', () => st.masterVolume, (v) => (st.masterVolume = v)),
+        vol('Effektlar ovozi', () => st.sfxVolume, (v) => (st.sfxVolume = v)),
+        vol('Interfeys ovozi', () => st.uiVolume, (v) => (st.uiVolume = v)),
+        toggle("Ovozni o'chirish", () => st.muted, (v) => (st.muted = v)),
+        toggle('Fon shamoli', () => st.ambient, (v) => (st.ambient = v)),
+      ),
+      h('div', { class: 'screen-actions' }, h('button', { class: 'btn btn-primary', type: 'button', 'data-autofocus': true, onclick: () => this.show(this.back) }, 'Orqaga')),
+    );
+  }
+
+  private helpScreen(): HTMLElement {
+    const rows: [string, string][] = [
+      ['Chap tugma', "Tanlash; tanlov bo'lsa — yurish / dushmanga hujum; sudrash — ramka"],
+      ['Ikki marta bosish', 'Ekrandagi shu turdagi hammasi'],
+      ["O'ng tugma", "Tanlovni bekor qilish; sudrash — kamerani surish"],
+      ['Shift', "Qo'shib tanlash; buyruqlarni navbatga qo'yish"],
+      ['A · S · P · G', "Hujum-yurish · To'xtat · Patrul · Qo'riqla"],
+      ['Delete ×2', "O'zini portlatish"],
+      ['Ctrl + 1..9', 'Guruh tayinlash; 1..9 — tanlash, ikki marta — kamera'],
+      ['Space', "So'nggi signalga o'tish"],
+      ["O'qlar · ekran cheti", 'Kamerani surish; g\'ildirak — zoom; o\'rta tugma — sudrash'],
+      ['Esc', 'Rejimni bekor qilish / pauza'],
+    ];
+    const touch: [string, string][] = [
+      ['Tap', 'Tanlash yoki tanlanganlarga buyruq'],
+      ['Uzoq bosish', 'Hujum-yurish / kontekst buyrug\'i'],
+      ['Bir barmoq', 'Kamerani surish ("Ramka" yoqilsa — tanlash)'],
+      ['Ikki barmoq', 'Zoom'],
+    ];
+    const table = (title: string, data: [string, string][]): HTMLElement =>
+      h(
+        'section',
+        { class: 'help-sec' },
+        h('h3', null, title),
+        h('dl', { class: 'help-list' }, ...data.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
+      );
+    return h(
+      'div',
+      { class: 'panel-screen panel-wide' },
+      h('h2', { class: 'screen-title' }, "Qo'llanma"),
+      h(
+        'p',
+        { class: 'help-intro' },
+        "Maqsad: raqiblarning Shtabini yo'q qiling. Ekstraktorlar resurs nuqtalarida daromad beradi; zavodlar texnika chiqaradi.",
+      ),
+      h('div', { class: 'help-cols' }, table('Sichqoncha va klaviatura', rows), table('Sensor ekran', touch)),
+      h('div', { class: 'screen-actions' }, h('button', { class: 'btn btn-primary', type: 'button', 'data-autofocus': true, onclick: () => this.show(this.back) }, 'Orqaga')),
+    );
+  }
+
+  private pauseScreen(): HTMLElement {
+    this.verifyLine = h('p', { class: 'verify-line mono', role: 'status', hidden: true });
+    const verify = (): void => {
+      const line = this.verifyLine!;
+      line.hidden = false;
+      line.className = 'verify-line mono';
+      line.textContent = 'Tekshirilmoqda…';
+      // Natija chiqishi uchun bir kadr kutamiz
+      requestAnimationFrame(() =>
+        setTimeout(() => {
+          const r = this.handlers.verify();
+          line.classList.add(r.ok ? 'ok' : 'bad');
+          line.textContent = `${r.ok ? 'Bir xil' : 'MOS EMAS'} — ${fmtNum(r.ticks)} tik, ${Math.round(r.ms)} ms`;
+        }, 0),
+      );
+    };
+    return h(
+      'div',
+      { class: 'panel-screen panel-narrow' },
+      h('h2', { class: 'screen-title' }, 'Pauza'),
+      h(
+        'div',
+        { class: 'stack' },
+        h('button', { class: 'btn btn-primary btn-lg', type: 'button', 'data-autofocus': true, onclick: () => this.handlers.resume() }, 'Davom etish'),
+        h('button', { class: 'btn btn-lg', type: 'button', onclick: () => this.handlers.restart() }, 'Qayta boshlash'),
+        h('button', { class: 'btn btn-lg', type: 'button', onclick: () => this.show('settings') }, 'Sozlamalar'),
+        h('button', { class: 'btn btn-lg', type: 'button', onclick: verify }, 'Determinizmni tekshirish'),
+        this.verifyLine,
+        h('button', { class: 'btn btn-lg btn-quiet', type: 'button', onclick: () => this.handlers.toMenu() }, 'Bosh menyu'),
+      ),
+    );
+  }
+
+  private endScreen(info: EndInfo): HTMLElement {
+    const st = info.stats;
+    const rows: [string, string][] = [
+      ['Davomiylik', fmtTime(info.seconds)],
+      ['Ishlab chiqarilgan birliklar', fmtNum(st.produced)],
+      ["Yo'qotilgan birliklar", fmtNum(st.unitsLost)],
+      ["Yo'q qilingan dushmanlar", fmtNum(st.kills)],
+      ['Qurilgan binolar', fmtNum(st.buildingsBuilt)],
+      ["Yo'qotilgan binolar", fmtNum(st.buildingsLost)],
+      ['Topilgan kredit', fmtNum(st.earned)],
+    ];
+    return h(
+      'div',
+      { class: `panel-screen panel-narrow end ${info.victory ? 'end-win' : 'end-loss'}` },
+      h('h2', { class: 'end-title' }, info.victory ? "G'alaba" : "Mag'lubiyat"),
+      h('p', { class: 'end-sub' }, info.victory ? 'Barcha raqiblar yo\'q qilindi.' : 'Shtab yo\'qotildi.'),
+      h('dl', { class: 'stats' }, ...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', { class: 'mono' }, v)])),
+      h(
+        'div',
+        { class: 'screen-actions' },
+        h('button', { class: 'btn', type: 'button', onclick: () => this.handlers.toMenu() }, 'Bosh menyu'),
+        h('button', { class: 'btn btn-primary', type: 'button', 'data-autofocus': true, onclick: () => this.handlers.restart() }, "Qayta o'ynash"),
+      ),
+    );
+  }
+}
