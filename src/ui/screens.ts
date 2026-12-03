@@ -9,10 +9,11 @@ import { UI_ICONS } from './icons';
 import { fullscreenSupported, isFullscreen, onFullscreenChange, toggleFullscreen } from './fullscreen';
 import { buildLobby, type LobbyUi, type LobbyView } from './lobby';
 import type { LobbyConfig } from '../net/protocol';
+import { installMode, isStandalone, onInstallChange, promptInstall } from './pwa';
 
 export const GAME_TITLE = 'Ironline';
 
-export type ScreenName = 'menu' | 'setup' | 'settings' | 'help' | 'pause' | 'end' | 'lobby';
+export type ScreenName = 'menu' | 'setup' | 'settings' | 'help' | 'pause' | 'end' | 'lobby' | 'install';
 
 /** Sim'ga kirmaydigan UI sozlamalari (replay/tekshiruvga ta'sir qilmaydi). */
 export interface GameOptions {
@@ -198,6 +199,10 @@ export class Screens {
     private settings: Settings,
   ) {
     this.root = h('div', { class: 'screens', hidden: true });
+    // O'rnatish imkoniyati paydo bo'lsa/yo'qolsa — ochiq menyuni qayta chizamiz (tugma ko'rinsin/yashirinsin)
+    onInstallChange(() => {
+      if (this.current === 'menu') this.show('menu');
+    });
   }
 
   get open(): boolean {
@@ -231,6 +236,9 @@ export class Screens {
         break;
       case 'help':
         panel = this.helpScreen();
+        break;
+      case 'install':
+        panel = this.installScreen();
         break;
       case 'pause':
         panel = this.pauseScreen();
@@ -270,6 +278,7 @@ export class Screens {
         this.handlers.resume();
         return true;
       case 'setup':
+      case 'install':
         this.show('menu');
         return true;
       case 'lobby':
@@ -330,14 +339,43 @@ export class Screens {
         item('Sandbox', "Birlik va binolarni qo'yib sinash", () => this.handlers.sandbox()),
         item("Qo'llanma", 'Boshqaruv va o\'yin asoslari', () => this.show('help')),
         item('Sozlamalar', 'Ovoz, grafika, kamera', () => this.show('settings')),
+        this.installItem(item),
       ),
-      fullscreenSupported() ? this.fsButton() : null,
+      fullscreenSupported() && !isStandalone() ? this.fsButton() : null,
       h(
         'footer',
         { class: 'menu-foot' },
         h('span', { class: 'menu-keys', 'aria-hidden': 'true' }, h('kbd', null, '↑'), h('kbd', null, '↓'), ' tanlash', h('kbd', null, 'Enter'), ' ochish'),
         h('span', { class: 'menu-ver mono' }, 'v0.3'),
       ),
+    );
+  }
+
+  /** "Ilovani o'rnatish" bandi: Android/kompyuter Chrome — brauzer oynasi; iPhone — qo'llanma ekrani. */
+  private installItem(item: (label: string, desc: string, onclick: () => void) => HTMLButtonElement): HTMLButtonElement | null {
+    const mode = installMode();
+    if (mode === 'prompt') return item("Ilovani o'rnatish", 'Bosh ekranga, oflayn ishlaydi', () => void promptInstall());
+    if (mode === 'ios') return item("Ilovani o'rnatish", "Bosh ekranga qo'shish", () => this.show('install'));
+    return null;
+  }
+
+  private installScreen(): HTMLElement {
+    const steps: [string, string][] = [
+      ['1', "Safari'ning pastki panelidagi «Ulashish» tugmasini bosing (yuqoriga strelkali kvadrat)."],
+      ['2', "Ro'yxatdan «Bosh ekranga qo'shish» (Add to Home Screen) ni tanlang."],
+      ['3', "«Qo'shish» ni bosing. Ironline bosh ekranda paydo bo'ladi."],
+    ];
+    return h(
+      'div',
+      { class: 'panel-screen' },
+      h('h2', { class: 'screen-title' }, "Ilovani o'rnatish"),
+      h(
+        'p',
+        { class: 'map-info' },
+        "Bosh ekrandan ochilganda o'yin brauzer panellarisiz, to'liq ekranda ishlaydi. Internet bo'lmasa ham AI bilan o'ynash mumkin.",
+      ),
+      h('dl', { class: 'help-list' }, ...steps.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
+      h('div', { class: 'screen-actions' }, h('button', { class: 'btn btn-primary', type: 'button', onclick: () => this.show('menu') }, 'Tushunarli')),
     );
   }
 

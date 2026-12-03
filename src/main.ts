@@ -26,6 +26,7 @@ import { GameAudio } from './game/audio';
 import { Stats } from './ui/stats';
 import { SANDBOX_SPEEDS, SandboxPanel } from './ui/sandbox';
 import type { AiLevel } from './sim/types';
+import { initPwa } from './ui/pwa';
 
 const MAX_STEPS_PER_FRAME = 10;
 const SPEEDS = [1, 2, 3];
@@ -831,6 +832,7 @@ async function main(): Promise<void> {
   startDemo();
 }
 
+initPwa();
 main().catch((e) => {
   console.error(e);
   const pre = document.createElement('pre');

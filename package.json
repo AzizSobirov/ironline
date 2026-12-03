@@ -8,7 +8,12 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "headless": "tsx src/sim/headless.ts",
-    "server": "tsx server/relay.ts"
+    "server": "tsx server/relay.ts",
+    "preview": "vite build && vite preview --host",
+    "dev:host": "vite --host",
+    "preview:only": "vite preview --host",
+    "lan": "node scripts/parallel.mjs dev:host server",
+    "lan:preview": "vite build && node scripts/parallel.mjs preview:only server"
   },
   "dependencies": {
     "@fontsource/chakra-petch": "^5.3.0",

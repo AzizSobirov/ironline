@@ -6,7 +6,19 @@ npm run dev        # ishlab chiqish serveri
 npm run build      # dist/index.html — bitta fayl
 npm test           # sim testlari (determinizm, A*, xarita)
 npm run headless   # simulyatsiyani brauzersiz ishga tushirish
+npm run lan        # tarmoq o'yini: dev server (--host) + relay server parallel, Ctrl+C ikkalasini to'xtatadi
+npm run lan:preview # xuddi shu, lekin build + preview bilan (PWA'ni tekshirish uchun)
+npm run preview    # build + preview (localhost:4173 va LAN)
 ```
+
+## PWA (o'rnatiladigan ilova)
+`npm run build` → `dist/` ni istalgan statik HTTPS hosting'ga joylang (GitHub Pages, Netlify, Vercel; papka ichida ham ishlaydi).
+- `dist/sw.js` build paytida `pwa/sw.js` shablonidan yasaladi: har build — yangi kesh versiyasi.
+  Sahifa avval tarmoqdan olinadi (yangilanish darhol keladi), internet yo'q bo'lsa — keshdan (AI bilan oflayn o'ynash).
+- Manifest va ikonkalar — `public/` (ikonkalar manbasi: `public/icons/icon.svg`, `maskable.svg`).
+- Menyuda "Ilovani o'rnatish": Android/kompyuter Chrome — brauzer oynasi, iPhone Safari — qo'llanma.
+- Service worker faqat HTTPS yoki `localhost` da ishlaydi (`npm run dev` va LAN IP orqali http da o'chiq).
+  Tekshirish: `npm run preview` (build + localhost:4173, LAN uchun ham).
 
 ## Tuzilma
 - `src/sim/` — sof TypeScript, DOM/Pixi'ga bog'liq emas. Butun sonli (milli-tile) matematika,
