@@ -1,0 +1,10 @@
+# Render Blueprint: multiplayer relay server (WebSocket). Render beradigan URL: wss://<nom>.onrender.com
+services:
+  - type: web
+    name: ironline-relay
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev
+    startCommand: npx tsx server/relay.ts
+    healthCheckPath: /
+    autoDeploy: true

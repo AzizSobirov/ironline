@@ -1,7 +1,8 @@
 // LAN multiplayer relay server (WebSocket, JSON). Bir nechta xona; har xonada lockstep turn'larni yig'ib tarqatadi.
 // O'yin davomida uzilgan o'yinchi 'hello' + token bilan qayta qo'shila oladi ('rejoin' + turn tarixi).
-// Ishga tushirish: `npm run server [port]` (standart NET_PORT).
+// Ishga tushirish: `npm run server [port]` (yoki PORT muhit o'zgaruvchisi; standart NET_PORT).
 import crypto from 'node:crypto';
+import http from 'node:http';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer, WebSocket, type RawData } from 'ws';
@@ -466,7 +467,12 @@ export function startRelay(opts: {
   };
 
   return new Promise((resolve, reject) => {
-    const wss = new WebSocketServer({ port: opts.port, host: opts.host, maxPayload: 1024 * 1024 });
+    // Oddiy HTTP so'rovlarga 200 (bulut hostinglarning health-check'i uchun), WebSocket shu portda upgrade bo'ladi.
+    const httpServer = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('relay ok\n');
+    });
+    const wss = new WebSocketServer({ server: httpServer, maxPayload: 1024 * 1024 });
     wss.on('connection', (ws) => {
       const conn: Conn = { id: nextId++, ws, name: null, room: null, player: null, lastPong: Date.now(), replaced: false, lastRooms: '' };
       conns.add(conn);
@@ -509,14 +515,15 @@ export function startRelay(opts: {
       }
     }, pingMs);
 
-    wss.once('error', (e) => {
+    httpServer.once('error', (e) => {
       clearInterval(pingTimer);
       reject(e);
     });
-    wss.once('listening', () => {
-      wss.removeAllListeners('error');
-      wss.on('error', (e) => log('server error:', e));
-      const addr = wss.address();
+    wss.on('error', (e) => log('server error:', e));
+    httpServer.listen(opts.port, opts.host, () => {
+      httpServer.removeAllListeners('error');
+      httpServer.on('error', (e) => log('server error:', e));
+      const addr = httpServer.address();
       const port = typeof addr === 'object' && addr ? addr.port : opts.port;
       log(`listening on ${opts.host ?? '0.0.0.0'}:${port}`);
       resolve({
@@ -526,7 +533,8 @@ export function startRelay(opts: {
             clearInterval(pingTimer);
             for (const r of rooms.values()) if (r.graceTimer) clearTimeout(r.graceTimer);
             for (const c of conns) c.ws.terminate();
-            wss.close(() => res());
+            wss.close(() => httpServer.close(() => res()));
+            httpServer.closeAllConnections();
           }),
       });
     });
@@ -543,7 +551,8 @@ export function lanAddresses(): string[] {
 
 const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
-  const port = Number(process.argv[2]) || NET_PORT;
+  // Bulut hostinglar (Render, Fly.io, Railway) portni PORT muhit o'zgaruvchisi orqali beradi.
+  const port = Number(process.argv[2]) || Number(process.env.PORT) || NET_PORT;
   startRelay({ port, host: '0.0.0.0', log: true }).then(
     (h) => {
       const ips = lanAddresses();
