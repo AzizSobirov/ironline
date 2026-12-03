@@ -523,7 +523,7 @@ export class Renderer implements RendererApi {
           if (!this.friendly(e.team) && !this.fog.pointVisible(e.x1, e.y1) && !this.fog.pointVisible(e.x2, e.y2)) break;
           const dx = x2 - x1, dy = y2 - y1;
           const len = Math.hypot(dx, dy) || 1;
-          const off = Math.min(9, len * 0.5);
+          const off = Math.min(this.views.get(e.src)?.spec.muzzleLen ?? 9, len * 0.5);
           const mx = x1 + (dx / len) * off, my = y1 + (dy / len) * off;
           if (e.kind === 'laser') {
             fx.beam(mx, my, x2, y2, e.team, true);

@@ -158,7 +158,8 @@ export interface TeamCommand {
 
 /** Render/ovoz uchun hodisalar (hash'ga kirmaydi). */
 export type SimEvent =
-  | { type: 'shot'; team: number; kind: string; x1: number; y1: number; x2: number; y2: number }
+  /** src — otgan ob'ekt id'si (render: dulo uzunligi uchun). */
+  | { type: 'shot'; team: number; kind: string; x1: number; y1: number; x2: number; y2: number; src: number }
   | { type: 'hit'; x: number; y: number; splash: number; team: number }
   | { type: 'death'; x: number; y: number; team: number; defId: string; building: boolean }
   | { type: 'built'; id: number; team: number; defId: string }

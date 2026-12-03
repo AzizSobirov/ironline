@@ -770,3 +770,20 @@ describe('sinov maydoni (sandbox)', () => {
     expect(w.winner).toBe(0);
   });
 });
+
+describe("ko'p stvolli qurollar", () => {
+  it('T3 turret stvollarni navbat bilan ishlatadi (har otishda boshqa stvol)', () => {
+    const w = World.create({ seed: 51419, players: [{ team: 0, ai: null }, { team: 1, ai: null }], startCredits: 1000, sandbox: true });
+    let tur = null as ReturnType<World['sandboxPlaceBuilding']>;
+    for (let d = 0; d < 10 && !tur; d++) tur = w.sandboxPlaceBuilding(0, 'turret_t3', 40 + d, 30);
+    w.sandboxSpawnUnit(1, 'heavy_tank', tur!.x + 7000, tur!.y);
+    const offs: number[] = [];
+    for (let t = 0; t < 80 && offs.length < 6; t++) {
+      for (const e of w.step([])) if (e.type === 'shot' && e.src === tur!.id) offs.push(e.y1 - tur!.y);
+    }
+    const n = DEFS.turret_t3.weapon!.barrels!.length;
+    expect(n).toBe(3);
+    expect(new Set(offs.slice(0, n)).size).toBe(n); // ketma-ket 3 otish — 3 xil stvol
+    expect(offs[n]).toBe(offs[0]); // keyin aylana takrorlanadi
+  });
+});

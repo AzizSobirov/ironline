@@ -20,6 +20,12 @@ export interface WeaponDef {
   minRange?: number;
   /** Binolarga zarar ko'paytiruvchisi, foiz (standart 100). Masalan bombardimonchi 300. */
   vsBuilding?: number;
+  /**
+   * Ko'p stvolli qurol: har stvolning nishon yo'nalishiga perpendikulyar siljishi (milli-tile; 1 px = 31.25).
+   * Har otishda navbatdagi stvol otadi — snaryad shu stvoldan chiqadi. damage/cooldown — bitta stvol uchun.
+   * Qiymatlar render/shapes.ts dagi stvollar bilan mos bo'lishi kerak.
+   */
+  barrels?: number[];
 }
 
 export interface EntityDef {
@@ -124,19 +130,19 @@ const BUILDINGS: EntityDef[] = [
   def({
     id: 'hq', name: 'Shtab', desc: "Bosh qarorgoh. Quruvchi chiqaradi, daromad beradi. Yo'qotilsa — mag'lubiyat.",
     category: 'building', hp: 4500, cost: 0, buildTime: 1, size: 3, income: 10, armor: 4, sight: 10000,
-    weapon: W({ range: 6500, damage: 25, cooldown: 14, projectile: 'bullet', targetsAir: true }),
+    weapon: W({ range: 6500, damage: 14, cooldown: 7, projectile: 'bullet', targetsAir: true, barrels: [-94, 94] }),
     builds: ['builder', 'hq_t2'], isCommander: true,
   }),
   def({
     id: 'hq_t2', name: 'Shtab T2', desc: "Mustahkamlangan shtab: qalin zirh, kuchli qurol, ko'proq daromad. Yo'qotilsa — mag'lubiyat.",
     category: 'building', hp: 7000, cost: 1200, buildTime: 450, size: 3, income: 18, armor: 7, sight: 11000, hotkey: 'u',
-    weapon: W({ range: 7500, damage: 30, cooldown: 10, projectile: 'shell', speed: 600, splash: 300, targetsAir: true }),
+    weapon: W({ range: 7500, damage: 17, cooldown: 5, projectile: 'shell', speed: 600, splash: 300, targetsAir: true, barrels: [-113, 113] }),
     builds: ['builder', 'hq_t3'], isCommander: true, upgradeFrom: 'hq', requires: 'factory_land',
   }),
   def({
     id: 'hq_t3', name: "Qo'mondonlik qal'asi", desc: "Eng yuqori darajadagi shtab: qal'a zirhi, og'ir to'plar, katta daromad. Yo'qotilsa — mag'lubiyat.",
     category: 'building', hp: 10000, cost: 2200, buildTime: 600, size: 3, income: 28, armor: 10, sight: 12000, hotkey: 'u',
-    weapon: W({ range: 8500, damage: 50, cooldown: 10, projectile: 'shell', speed: 650, splash: 450, targetsAir: true }),
+    weapon: W({ range: 8500, damage: 27, cooldown: 5, projectile: 'shell', speed: 650, splash: 450, targetsAir: true, barrels: [-141, 141] }),
     builds: ['builder'], isCommander: true, upgradeFrom: 'hq_t2', requires: 'lab',
   }),
   def({
@@ -217,31 +223,31 @@ const BUILDINGS: EntityDef[] = [
   def({
     id: 'turret_t2', name: "Og'ir turret", desc: "Yangilangan turret: qalin zirh, uzoqroq masofa, portlovchi snaryad. Og'ir tanklarni yengadi; artilleriya baribir uzoqroq otadi.",
     category: 'building', hp: 2600, cost: 500, buildTime: 260, size: 1, armor: 10, hotkey: 'u',
-    weapon: W({ range: 9000, damage: 80, cooldown: 28, projectile: 'shell', speed: 550, splash: 600 }),
+    weapon: W({ range: 9000, damage: 43, cooldown: 14, projectile: 'shell', speed: 550, splash: 600, barrels: [-81, 81] }),
     upgradeFrom: 'turret', requires: 'factory_land', builds: ['turret_t3'],
   }),
   def({
     id: 'turret_t3', name: "Qal'a turreti", desc: "Eng kuchli yer mudofaasi: juda qalin zirh, og'ir portlovchi snaryad. Artilleriya baribir uzoqroq otadi. Tajriba markazi kerak.",
     category: 'building', hp: 3800, cost: 700, buildTime: 340, size: 1, armor: 13, hotkey: 'u',
-    weapon: W({ range: 10000, damage: 130, cooldown: 30, projectile: 'shell', speed: 600, splash: 800 }),
+    weapon: W({ range: 10000, damage: 47, cooldown: 10, projectile: 'shell', speed: 600, splash: 800, barrels: [0, -125, 125] }),
     upgradeFrom: 'turret_t2', requires: 'lab',
   }),
   def({
     id: 'aa_turret', name: 'Zenit turreti', desc: "Havodagi nishonlarga qarshi. Og'ir zenitga yangilash mumkin.",
     category: 'building', hp: 1100, cost: 300, buildTime: 150, size: 1, armor: 5, hotkey: 'z',
-    weapon: W({ range: 9500, damage: 26, cooldown: 10, projectile: 'flak', speed: 700, splash: 500, targetsGround: false, targetsAir: true }),
+    weapon: W({ range: 9500, damage: 15, cooldown: 5, projectile: 'flak', speed: 700, splash: 500, targetsGround: false, targetsAir: true, barrels: [-119, 119] }),
     builds: ['aa_turret_t2'],
   }),
   def({
     id: 'aa_turret_t2', name: "Og'ir zenit", desc: "Yangilangan zenit: katta masofa, kuchli flak. Havo hujumlarini to'xtatadi.",
     category: 'building', hp: 2000, cost: 450, buildTime: 240, size: 1, armor: 8, hotkey: 'u',
-    weapon: W({ range: 11000, damage: 44, cooldown: 10, projectile: 'flak', speed: 800, splash: 700, targetsGround: false, targetsAir: true }),
+    weapon: W({ range: 11000, damage: 15, cooldown: 3, projectile: 'flak', speed: 800, splash: 700, targetsGround: false, targetsAir: true, barrels: [-75, 175, 75, -175] }),
     upgradeFrom: 'aa_turret', requires: 'factory_land', builds: ['aa_turret_t3'],
   }),
   def({
     id: 'aa_turret_t3', name: 'Zenit qalqoni', desc: "Eng kuchli havo mudofaasi: juda uzoq masofa, kuchli flak. Tajriba markazi kerak.",
     category: 'building', hp: 2800, cost: 650, buildTime: 320, size: 1, armor: 10, hotkey: 'u',
-    weapon: W({ range: 12500, damage: 60, cooldown: 9, projectile: 'flak', speed: 900, splash: 900, targetsGround: false, targetsAir: true }),
+    weapon: W({ range: 12500, damage: 16, cooldown: 2, projectile: 'flak', speed: 900, splash: 900, targetsGround: false, targetsAir: true, barrels: [-50, 150, 50, -150] }),
     upgradeFrom: 'aa_turret_t2', requires: 'lab',
   }),
   def({
@@ -285,7 +291,7 @@ const UNITS: EntityDef[] = [
   def({
     id: 'heavy_tank', name: "Og'ir tank", desc: "Qalin zirh: yengil qurollar deyarli o'tmaydi. Sekin, qimmat.",
     category: 'unit', hp: 850, cost: 380, buildTime: 180, speed: 62, radius: 430, armor: 5, hotkey: 'e',
-    weapon: W({ range: 5500, damage: 44, cooldown: 26, projectile: 'shell', speed: 480, splash: 300 }),
+    weapon: W({ range: 5500, damage: 24, cooldown: 13, projectile: 'shell', speed: 480, splash: 300, barrels: [-75, 75] }),
   }),
   def({
     id: 'artillery', name: 'Artilleriya', desc: "Turretlardan uzoqroq otadi, katta zarba zirhni teshadi. Yaqindan ojiz.",
@@ -331,12 +337,12 @@ const UNITS: EntityDef[] = [
   def({
     id: 'missile_tank', name: 'Raketa tanki', desc: "Uzoq masofali raketalar: yer va havo nishonlariga. Yaqin jangda zaif.",
     category: 'unit', hp: 640, cost: 560, buildTime: 220, speed: 70, radius: 400, armor: 3, hotkey: 'm', sight: 10000,
-    weapon: W({ range: 10500, minRange: 2000, damage: 72, cooldown: 40, projectile: 'missile', speed: 520, splash: 500, targetsAir: true }),
+    weapon: W({ range: 10500, minRange: 2000, damage: 25, cooldown: 13, projectile: 'missile', speed: 520, splash: 500, targetsAir: true, barrels: [0, -113, 113] }),
   }),
   def({
     id: 'mammoth', name: 'Mamont', desc: "Eng og'ir tank: qo'sh to'p, juda qalin zirh. Sekin va qimmat.",
     category: 'unit', hp: 2300, cost: 950, buildTime: 360, speed: 48, radius: 560, armor: 9, hotkey: 'x',
-    weapon: W({ range: 6500, damage: 95, cooldown: 24, projectile: 'shell', speed: 500, splash: 450 }),
+    weapon: W({ range: 6500, damage: 50, cooldown: 12, projectile: 'shell', speed: 500, splash: 450, barrels: [-100, 100] }),
   }),
   def({
     id: 'heavy_gunship', name: "Og'ir vertolyot", desc: "Qalin zirhli hujum vertolyoti: yer nishonlarini raketalar bilan yo'q qiladi.",

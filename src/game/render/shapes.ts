@@ -15,6 +15,8 @@ export interface Spec {
   turretOff?: number;
   /** Quruvchi krani uchi (minora koordinatalarida, +x bo'yicha masofa). */
   tipLen?: number;
+  /** Stvol uchi (dulo) markazdan +x bo'yicha, piksel — otish chaqnashi shu yerda. Standart 9. */
+  muzzleLen?: number;
   /** Doimiy aylanuvchi qism (rotor, parrak, radar). */
   rotor?: Draw;
   rotorX?: number;
@@ -69,6 +71,7 @@ function teamCorners(c: GraphicsContext, h: number, p: TeamPal, len = 7): void {
 // ------------------------------------------------------------------ binolar
 
 const hq: Spec = {
+  muzzleLen: 19,
   body(c, p, s) {
     const h = s / 2 - 1;
     foundation(c, h);
@@ -326,6 +329,7 @@ const repairBay: Spec = {
 };
 
 const turret: Spec = {
+  muzzleLen: 16,
   body(c, p) {
     c.regularPoly(0, 0, 15, 8, Math.PI / 8).fill(M1);
     c.regularPoly(0, 0, 12.5, 8, Math.PI / 8).fill(M2);
@@ -343,6 +347,7 @@ const turret: Spec = {
 };
 
 const aaTurret: Spec = {
+  muzzleLen: 14,
   body(c, p) {
     c.roundRect(-14.5, -14.5, 29, 29, 4).fill(M1);
     c.roundRect(-12, -12, 24, 24, 3).fill(M2);
@@ -362,6 +367,7 @@ const aaTurret: Spec = {
 
 /** Og'ir turret: zirhli plitalar, ikki uzun stvol, dulo tormozlari. */
 const turretT2: Spec = {
+  muzzleLen: 17,
   body(c, p) {
     // kvadrat zirh asos + ogohlantiruvchi burchaklar
     c.roundRect(-15.5, -15.5, 31, 31, 3).fill(M0);
@@ -399,6 +405,7 @@ const turretT2: Spec = {
 
 /** Og'ir zenit: to'rt stvol + raketa bloklari, burchakda aylanuvchi radar. */
 const aaTurretT2: Spec = {
+  muzzleLen: 14,
   body(c, p) {
     c.roundRect(-15.5, -15.5, 31, 31, 3).fill(M0);
     c.roundRect(-14.5, -14.5, 29, 29, 2.5).fill(M1);
@@ -631,6 +638,7 @@ const extractorT3: Spec = {
 
 /** Qal'a turreti: qal'a plitalari, uch uzun stvol, oltin hoshiya. */
 const turretT3: Spec = {
+  muzzleLen: 19,
   body(c, p) {
     t3Plate(c);
     // qal'a tishlari (4 tomonda)
@@ -670,6 +678,7 @@ const turretT3: Spec = {
 
 /** Zenit qalqoni: oltita stvol, ikki raketa batareyasi, katta radar. */
 const aaTurretT3: Spec = {
+  muzzleLen: 15,
   body(c, p) {
     t3Plate(c);
     c.roundRect(-12, -12, 24, 24, 3).fill(M2);
@@ -770,6 +779,7 @@ const mintT3: Spec = {
 
 /** Shtab T2: asos shtab + burchak zirh bastionlari, yon zirh plitalari, kattaroq minora. */
 const hqT2: Spec = {
+  muzzleLen: 23,
   body(c, p, s) {
     const h = s / 2 - 1;
     hq.body(c, p, s);
@@ -813,6 +823,7 @@ const hqT2: Spec = {
 
 /** Qo'mondonlik qal'asi: devor halqasi, burchak minoralari, oltin hoshiya, egizak og'ir to'p. */
 const hqT3: Spec = {
+  muzzleLen: 28,
   body(c, p, s) {
     const h = s / 2 - 1;
     hq.body(c, p, s);
@@ -1099,6 +1110,7 @@ const laserTank: Spec = {
 
 /** Raketa tanki: g'ildirakli shassi, 2x3 raketali ko'targich. */
 const missileTank: Spec = {
+  muzzleLen: 12,
   body(c, p) {
     for (const x of [-8, -2.5, 3, 8.5]) {
       wheel(c, x, -7, 4.2, 2.8);
@@ -1126,6 +1138,7 @@ const missileTank: Spec = {
 
 /** Mamont: juda katta, ikki qo'sh zanjir, qo'sh og'ir to'p, yon raketa podlari. */
 const mammoth: Spec = {
+  muzzleLen: 24,
   body(c, p) {
     for (const y of [-15, 8.5]) {
       treads(c, -17, y, 34, 6.5);
@@ -1299,6 +1312,7 @@ const scout: Spec = {
 };
 
 const lightTank: Spec = {
+  muzzleLen: 13,
   body(c, p) {
     treads(c, -10, -8.5, 20, 4);
     treads(c, -10, 4.5, 20, 4);
@@ -1316,6 +1330,7 @@ const lightTank: Spec = {
 };
 
 const heavyTank: Spec = {
+  muzzleLen: 17,
   body(c, p) {
     treads(c, -13, -11.5, 26, 5.5);
     treads(c, -13, 6, 26, 5.5);

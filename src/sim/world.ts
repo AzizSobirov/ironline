@@ -109,6 +109,8 @@ export interface SimEntity extends Entity {
   /** Oxirgi marta zarar bergan dushman id'si (0 = yo'q) va o'sha tik. Qo'riqchilar shunga javob beradi. */
   lastAttackerId: number;
   lastAttackedAt: number;
+  /** Ko'p stvolli qurol: navbatdagi stvol indeksi. */
+  barrel: number;
   /** Oxirgi tikdagi siljish (milli-tile/tik): snaryadlar oldindan mo'ljal olishi uchun. */
   vx: number;
   vy: number;
@@ -315,6 +317,7 @@ export class World implements WorldView {
       h.add(e.hp);
       h.add(e.built);
       h.add(e.cd);
+      h.add(e.barrel);
       h.add(e.path.length);
       h.add(ORDER_CODE[e.order.type]);
       if (e.order.type === 'patrol') {
@@ -516,6 +519,7 @@ export class World implements WorldView {
       lastAttackedAt: -1_000_000,
       vx: 0,
       vy: 0,
+      barrel: 0,
     };
   }
 
@@ -1526,7 +1530,20 @@ export class World implements WorldView {
   private fire(e: SimEntity, w: WeaponDef, t: SimEntity): void {
     e.fx = t.x - e.x;
     e.fy = t.y - e.y;
-    this.ev.push({ type: 'shot', team: e.team, kind: w.projectile, x1: e.x, y1: e.y, x2: t.x, y2: t.y });
+    // Ko'p stvol: snaryad navbatdagi stvoldan (nishon yo'nalishiga perpendikulyar siljish) chiqadi
+    let sx = e.x;
+    let sy = e.y;
+    const bs = w.barrels;
+    if (bs && bs.length) {
+      const off = bs[e.barrel % bs.length];
+      e.barrel = (e.barrel + 1) % bs.length;
+      const ddx = t.x - e.x;
+      const ddy = t.y - e.y;
+      const len = dist(e.x, e.y, t.x, t.y) || 1;
+      sx = e.x + idiv(-ddy * off, len);
+      sy = e.y + idiv(ddx * off, len);
+    }
+    this.ev.push({ type: 'shot', team: e.team, kind: w.projectile, x1: sx, y1: sy, x2: t.x, y2: t.y, src: e.id });
     const bld = w.vsBuilding ?? 100;
     if (w.speed <= 0) {
       this.damage(t, w.damage, bld, e.id);
@@ -1541,7 +1558,7 @@ export class World implements WorldView {
       const maxX = this.map.w * TILE - 1;
       const maxY = this.map.h * TILE - 1;
       for (let i = 0; i < 3; i++) {
-        const ft = idiv(dist(e.x, e.y, tx, ty), w.speed);
+        const ft = idiv(dist(sx, sy, tx, ty), w.speed);
         tx = clamp(t.x + t.vx * ft, 0, maxX);
         ty = clamp(t.y + t.vy * ft, 0, maxY);
       }
@@ -1550,10 +1567,10 @@ export class World implements WorldView {
       id: this.nextProjId++,
       team: e.team,
       kind: w.projectile,
-      x: e.x,
-      y: e.y,
-      px: e.x,
-      py: e.y,
+      x: sx,
+      y: sy,
+      px: sx,
+      py: sy,
       tx,
       ty,
       targetId: t.id,
