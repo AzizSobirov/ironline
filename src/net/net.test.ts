@@ -94,6 +94,11 @@ describe('serverUrl', () => {
     expect(serverUrl('host:9000')).toBe('ws://host:9000');
     expect(serverUrl('ws://x:1/y')).toBe('ws://x:1/y');
   });
+  it('HTTPS sahifada sxemasiz manzil wss:// bo\'ladi', () => {
+    expect(serverUrl('relay.example.com', true)).toBe('wss://relay.example.com');
+    expect(serverUrl('relay.example.com:8443', true)).toBe('wss://relay.example.com:8443');
+    expect(serverUrl('ws://x:1', true)).toBe('ws://x:1');
+  });
 });
 
 // ------------------------------------------------------------------ integratsiya: soxta relay + 2 klient

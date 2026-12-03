@@ -44,8 +44,9 @@ interface Chunk {
   y0: number;
   x1: number;
   y1: number;
-  base: Graphics;
-  top: Graphics;
+  /** Bo'lak qatlamlari: har biri alohida render guruh (o'z indeks buferi — katta batch'dan qochish). */
+  base: Container;
+  top: Container;
 }
 
 interface NodeView {
@@ -78,8 +79,8 @@ export class TerrainView {
   build(map: MapView): void {
     this.map = map;
     for (const c of this.chunks) {
-      c.base.destroy();
-      c.top.destroy();
+      c.base.destroy({ children: true });
+      c.top.destroy({ children: true });
     }
     this.chunks = [];
     this.baseLayer.removeChildren();
@@ -125,9 +126,13 @@ export class TerrainView {
         const top = new Graphics();
         this.drawBase(base, cx, cy, ex, ey, at);
         this.drawTop(top, cx, cy, ex, ey, at, depth);
-        this.baseLayer.addChild(base);
-        this.topLayer.addChild(top);
-        this.chunks.push({ x0: cx * T - 16, y0: cy * T - 16, x1: ex * T + 16, y1: ey * T + 16, base, top });
+        const baseG = new Container({ isRenderGroup: true });
+        const topG = new Container({ isRenderGroup: true });
+        baseG.addChild(base);
+        topG.addChild(top);
+        this.baseLayer.addChild(baseG);
+        this.topLayer.addChild(topG);
+        this.chunks.push({ x0: cx * T - 16, y0: cy * T - 16, x1: ex * T + 16, y1: ey * T + 16, base: baseG, top: topG });
       }
     }
 
@@ -148,7 +153,12 @@ export class TerrainView {
         }
       }
     }
-    this.topLayer.addChild(this.shimmerA, this.shimmerB);
+    // har biri alohida render guruhda (katta xaritada ikkalasi birga 65535 vertexdan oshishi mumkin)
+    for (const g of [this.shimmerA, this.shimmerB]) {
+      const grp = new Container({ isRenderGroup: true });
+      grp.addChild(g);
+      this.topLayer.addChild(grp);
+    }
 
     // Xarita chegarasi: ichki qorong'ilik va ramka
     const b = this.border;

@@ -412,6 +412,10 @@ kbd {
 }
 .bp-up svg { width: 12px; height: 12px; }
 
+/* raketa zaxirasi to'la */
+.bp-item.full .bp-icon { opacity: 0.45; }
+.bp-item.full .bp-cost { color: var(--muted, #8a97a6); }
+
 /* kredit yetmaydi */
 .bp-item.poor .bp-cost { color: var(--danger); }
 .bp-item.poor .bp-icon { opacity: 0.5; }

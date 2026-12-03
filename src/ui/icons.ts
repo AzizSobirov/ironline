@@ -28,6 +28,9 @@ const DEF_PATHS: Record<string, string> = {
   factory_land_t3: '<path d="M3 21V11l5 3v-3l5 3V7.5l8 4V21z"/><path d="M6.5 17.5h2M11.5 17.5h2M16.5 17.5h2"/><path d="m3 5.5 2.5-2.5L8 5.5M3 8.5 5.5 6 8 8.5"/>',
   factory_air_t2: '<path d="M3 19.5v-5a9 9 0 0 1 18 0v5z"/><path d="M2 19.5h20"/><path d="M9 19.5v-4h6v4"/><path d="m9.5 4.5 2.5-2.5 2.5 2.5"/>',
   factory_air_t3: '<path d="M3 19.5v-5a9 9 0 0 1 9-9 9 9 0 0 1 9 9v5z"/><path d="M2 19.5h20"/><path d="M9 19.5v-4h6v4"/><path d="m1 6 2.5-2.5L6 6M1 9l2.5-2.5L6 9"/>',
+  laser_turret: '<rect x="4.5" y="15" width="15" height="5.5" rx="1"/><circle cx="12" cy="13" r="3.2"/><path d="M12 9.8V3"/><path d="m8.5 4.5 1.5 1.5M15.5 4.5 14 6M7 8.5h2M15 8.5h2"/>',
+  nuke_silo: '<rect x="3" y="13.5" width="18" height="7" rx="1"/><circle cx="12" cy="10" r="6"/><path d="M12 10 9.2 5.2M12 10l2.8-4.8M12 10H6.5M12 10h5.5"/><circle cx="12" cy="10" r="1.3"/>',
+  nuke: '<path d="M12 2.5c2.3 2 3.2 4.8 3.2 8v7.5H8.8V10.5c0-3.2.9-6 3.2-8z"/><path d="M8.8 14 6 17v3.5l2.8-1.5M15.2 14l2.8 3v3.5l-2.8-1.5"/><circle cx="12" cy="10" r="1.6"/>',
   wall: '<path d="M3 7.5h18V20H3z"/><path d="M3 13.8h18M9 7.5v6.3M15 7.5v6.3M6 13.8V20M12 13.8V20M18 13.8V20"/>',
   // --- birliklar
   builder: '<path d="M2 17.5v-5h9V8.5h5l3 4h3v5z"/><circle cx="6" cy="18" r="2"/><circle cx="17" cy="18" r="2"/><path d="M11 8.5 6.5 3.5 4 6.5v2.5"/><path d="M14 10.5h2"/>',
@@ -46,6 +49,9 @@ const DEF_PATHS: Record<string, string> = {
   mammoth: '<rect x="1.5" y="13.5" width="21" height="7.5" rx="3.7"/><path d="M4 13.5V8.5h10.5v5"/><path d="M14.5 9.3h8M14.5 12h8"/><path d="M5 8.5V6.5h4v2"/><path d="M5 17.2h14"/>',
   heavy_gunship: '<path d="M1.5 4.5h21M12 4.5V8"/><path d="M5.5 12.5C5.5 10 7.8 8 11 8h3.5c3.2 0 5 2 5 4.5S17.4 17 14.5 17H9c-2.2 0-3.5-2-3.5-4.5z"/><path d="M5.5 12.5H1"/><path d="M8 13.5h8"/><path d="m9 17-1 3M15.5 17l1 3M6.5 20h12"/>',
   heavy_bomber: '<path d="M12 2v19.5M1 13.5 12 8.5l11 5-11 2.5z"/><path d="M7.5 21l4.5-2 4.5 2"/><path d="M5 12v2.5M8 10.6v2.6M16 10.6v2.6M19 12v2.5"/>',
+  pd_tank: '<rect x="3" y="14" width="18" height="6" rx="3"/><path d="M7.5 14v-2.5a4.5 4.5 0 0 1 9 0V14"/><path d="M12 7V3M8.8 8.2 6.5 5.5M15.2 8.2l2.3-2.7"/>',
+  drone: '<path d="M8 12h8M12 9.5v5"/><circle cx="5.5" cy="6.5" r="2.5"/><circle cx="18.5" cy="6.5" r="2.5"/><circle cx="5.5" cy="17.5" r="2.5"/><circle cx="18.5" cy="17.5" r="2.5"/><path d="m7.3 8.3 2.7 2.7M16.7 8.3 14 11M7.3 15.7l2.7-2.7M16.7 15.7 14 13"/>',
+  transport: '<path d="M12 2v20"/><path d="M1.5 11 12 8l10.5 3L12 13z"/><path d="M8 21l4-1.8 4 1.8"/><rect x="9.5" y="4.5" width="5" height="12" rx="2.5"/>',
   titan: '<rect x="7" y="3.5" width="10" height="7.5" rx="1.5"/><path d="M17 6.5h4.5M9.5 11 6.5 16v5M14.5 11l3 5v5M4 21h4.5M15.5 21H20"/>',
 };
 
@@ -72,6 +78,8 @@ export const UI_ICONS = {
   stop: svg('<rect x="6" y="6" width="12" height="12" rx="1"/>'),
   patrol: svg('<path d="M5 8h12l-3-3M19 16H7l3 3"/>'),
   guard: svg('<path d="M12 3 5 6v5.5c0 4.2 2.9 7.8 7 9.5 4.1-1.7 7-5.3 7-9.5V6z"/>'),
+  unload: svg('<path d="M3 9.5 12 6l9 3.5-9 3z"/><path d="M12 12.5v8M8.5 17l3.5 3.5 3.5-3.5"/>'),
+  launch: svg('<path d="M12 2.5c2.5 2 3.5 5 3.5 8.5v6h-7v-6c0-3.5 1-6.5 3.5-8.5z"/><path d="M8.5 13.5 6 16v3l2.5-1.5M15.5 13.5 18 16v3l-2.5-1.5"/><path d="M10.5 20.5h3"/>'),
   destruct: svg('<circle cx="12" cy="13" r="7"/><path d="M12 6V2.5M14.5 3.5l1.5-1.5M12 10v3.5l2 2"/>'),
   credits: svg(
     '<circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity="0.18"/><circle cx="12" cy="12" r="6.3" stroke-opacity="0.55" stroke-width="1.1"/><path d="M14.3 9.6a3.2 3.2 0 1 0 0 4.8" stroke-width="1.9"/>',

@@ -5,6 +5,7 @@ import type { AiLevel } from '../sim/types';
 import { fmtNum, h } from './dom';
 import { CREDITS, LEVELS, field, mapPicker, segmented, type ScreenHandlers } from './screens';
 import { MAX_PLAYERS, ROOM_NAME_MAX, type LobbyConfig, type RoomInfo, type ServerMsg } from '../net/protocol';
+import { defaultServerAddr } from '../net/client';
 
 export interface LobbyView {
   status: 'idle' | 'connecting' | 'connected' | 'error';
@@ -29,9 +30,9 @@ const ADDR_KEY = 'rts-net-addr';
 
 function loadAddr(): string {
   try {
-    return localStorage.getItem(ADDR_KEY) || location.hostname || 'localhost';
+    return localStorage.getItem(ADDR_KEY) || defaultServerAddr();
   } catch {
-    return location.hostname || 'localhost';
+    return defaultServerAddr();
   }
 }
 

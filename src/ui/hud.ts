@@ -300,6 +300,22 @@ export class Hud {
         case 'death':
           if (ev.team === LOCAL_TEAM) this.dirty = true;
           break;
+        case 'nukeLaunch':
+          if (ev.team === LOCAL_TEAM) {
+            this.ctx.toast('Atom raketa uchirildi', 'ok', 'nuke-own', 4000);
+            this.dirty = true;
+          } else {
+            this.minimap.flash(ev.x, ev.y);
+            this.ctrl.lastAlert = { x: ev.x * MILLI_TO_PX, y: ev.y * MILLI_TO_PX };
+            this.ctx.toast('DIQQAT! Dushman atom raketa uchirdi!', 'danger', 'nuke-enemy', 10000);
+          }
+          break;
+        case 'intercept':
+          if (ev.kind === 'nuke' && ev.team === LOCAL_TEAM) this.ctx.toast('Atom raketa urib tushirildi', 'ok', 'nuke-down', 5000);
+          break;
+        case 'cargo':
+          if (ev.team === LOCAL_TEAM) this.dirty = true;
+          break;
       }
     }
   }

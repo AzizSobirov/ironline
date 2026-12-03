@@ -606,6 +606,8 @@ export class Screens {
       ['Shift', "Qo'shib tanlash; buyruqlarni navbatga qo'yish; bino qo'yishda — rejimdan chiqmay ketma-ket qo'yish"],
       ['A · S · P · G', "Hujum-yurish · To'xtat · Patrul · Qo'riqla"],
       ['P', "Patrul marshruti: nuqtalarni ketma-ket bosing, o'ng tugma yoki Esc — tugatish. Birliklar aylana bo'ylab yuradi"],
+      ['Transportni bosish', "Tanlangan yer texnikasi yuk samolyotiga chiqadi; U — yukni tanlangan joyga tushirish"],
+      ['L', 'Atom stansiyasi tanlanganda: raketani nishonga uchirish'],
       ['Delete ×2', "O'zini portlatish"],
       ['Ctrl + 1..9', 'Guruh tayinlash; 1..9 — tanlash, ikki marta — kamera'],
       ['Space', "So'nggi signalga o'tish"],
@@ -626,6 +628,8 @@ export class Screens {
       ["Ta'mirlash", "Ta'mirlash maskani radiusdagi o'z birliklarini bepul davolaydi (yashil nurlar); quruvchi — shikastlangan ob'ektni bosing"],
       ['Zirh', "Har zarbadan qat'iy son ayiradi (kamida 20% o'tadi) — mayda o'qlar og'ir zirhga kam ta'sir qiladi"],
       ['Artilleriya', "Ko'rishidan uzoqqa otadi, lekin faqat jamoangiz ko'rib turgan nishonga — oldinga razvedka yuboring"],
+      ['Lazer qalqon', "Lazer turret va qalqon tanki dushman snaryad va raketalarini havoda urib tushiradi; atom raketaga qarshi bir nechtasi kerak"],
+      ['Atom raketa', "Tajriba markazidan keyin Atom stansiyasini quring; raketa ~60 s da tayyorlanadi, nishon doirasini hamma ko'radi"],
       ['Binolarga ×', "Artilleriya, bombardimonchi va olovli tank binolarga ko'proq, vertolyotlar kamroq zarar beradi"],
     ];
     const table = (title: string, data: [string, string][]): HTMLElement =>
@@ -642,7 +646,7 @@ export class Screens {
       h(
         'p',
         { class: 'help-intro' },
-        "Maqsad: raqiblarning Shtabini yo'q qiling. Ekstraktorlar resurs nuqtalarida daromad beradi; zavodlar texnika chiqaradi.",
+        "Maqsad: raqibning barcha quruvchilarini va quruvchi chiqaradigan binolarini (Shtab, Quruqlik zavodi) yo'q qiling. Ekstraktorlar resurs nuqtalarida daromad beradi; zavodlar texnika chiqaradi.",
       ),
       h('div', { class: 'help-cols' }, table('Sichqoncha va klaviatura', rows), h('div', null, table('Sensor ekran', touch), table("O'yin asoslari", basics))),
       h('div', { class: 'screen-actions' }, h('button', { class: 'btn btn-primary', type: 'button', 'data-autofocus': true, onclick: () => this.show(this.back) }, 'Orqaga')),
@@ -697,7 +701,7 @@ export class Screens {
       'div',
       { class: `panel-screen panel-narrow end ${info.victory ? 'end-win' : 'end-loss'}` },
       h('h2', { class: 'end-title' }, info.victory ? "G'alaba" : "Mag'lubiyat"),
-      h('p', { class: 'end-sub' }, info.victory ? 'Barcha raqiblar yo\'q qilindi.' : 'Shtab yo\'qotildi.'),
+      h('p', { class: 'end-sub' }, info.victory ? 'Barcha raqiblar yo\'q qilindi.' : 'Quruvchi ham, quruvchi chiqaradigan bino ham qolmadi.'),
       h('dl', { class: 'stats' }, ...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', { class: 'mono' }, v)])),
       h(
         'div',

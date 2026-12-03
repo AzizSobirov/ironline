@@ -1,11 +1,12 @@
 // Kompyuter o'yinchisi (AI). World.step ichida har tikda chaqiriladi va faqat Command qaytaradi.
 // Lockstep uchun qat'iy deterministik: Math.random yo'q (faqat seed'li Rng), float qarorlar yo'q,
 // ob'ektlar id tartibida ko'riladi, dunyo faqat WorldView orqali o'qiladi.
-import { getDef } from './defs';
+import { cargoSize, getDef } from './defs';
 import { Rng, TILE, idiv } from './math';
 import type { AiLevel, Command, Entity, WorldView } from './types';
 import { paramsFor, type AiParams } from './ai/params';
 import { findSpot, type Lane } from './ai/placement';
+import { makePersona, type Persona } from './ai/persona';
 
 const MIN = 1200; // 1 daqiqa = 1200 tik
 /** HQ qurolining "armiya qiymati" ekvivalenti (kredit). */
@@ -67,6 +68,16 @@ interface Snap {
   enemySoftV: number;
   /** Dushman yer-qurolli binolari qiymati (turretlar + HQ quroli). */
   enemyStaticV: number;
+  /** Lazer turretlar, atom stansiyalari (o'ziniki), dronlar, transportlar. */
+  laserTurrets: Entity[];
+  silos: Entity[];
+  drones: Entity[];
+  transports: Entity[];
+  /** Dushman atom stansiyalari soni va tayyor lazer turretlari. */
+  enemySilos: number;
+  enemyLaserTurrets: Entity[];
+  /** Dushman uzoqdan otuvchilari (artilleriya, raketa tanki) qiymati — lazer qalqon kerakmi. */
+  enemyRangedV: number;
 }
 
 function d2(ax: number, ay: number, bx: number, by: number): number {
@@ -135,20 +146,25 @@ function hasUpgradeQueued(e: Entity): boolean {
 /** Jangovar birliklar (armiya hajmini hisoblash uchun). */
 const ARMY_IDS = [
   'light_tank', 'heavy_tank', 'artillery', 'aa_truck', 'gunship', 'bomber', 'interceptor', 'titan',
-  'flame_tank', 'laser_tank', 'missile_tank', 'mammoth', 'heavy_gunship', 'heavy_bomber',
+  'flame_tank', 'laser_tank', 'missile_tank', 'mammoth', 'heavy_gunship', 'heavy_bomber', 'pd_tank',
 ];
+/** Tasodifiy tanlovda chiqmaydigan (maxsus vazifali) birliklar. */
+const SPECIAL_IDS = new Set(['builder', 'drone', 'transport', 'titan']);
 
 function clampPct(v: number): number {
   return v < 0 ? 0 : v > 100 ? 100 : v;
 }
 
 function isArmed(e: Entity): boolean {
-  return getDef(e.defId).weapon !== undefined;
+  const w = getDef(e.defId).weapon;
+  return w !== undefined && !w.intercept;
 }
 
 /** Kompyuter o'yinchisi. World.step ichida har tikda chaqiriladi; faqat Command qaytaradi. Deterministik bo'lishi shart. */
 export class AiController {
   private readonly p: AiParams;
+  /** Shu AI'ning xarakteri (uslub, sevimli birliklar) — har AI'da tasodifiy. */
+  readonly persona: Persona;
   private readonly rng: Rng;
   private readonly phase: number;
 
@@ -181,14 +197,30 @@ export class AiController {
   /** Shu o'ylashdagi xavfsiz bo'sh resurs nuqtalari soni (builders() hisoblaydi). */
   private freeNodeCount = 0;
   private lastWaveEnd = 0;
+  /** Atom raketa: keyingi uchirish mumkin bo'lgan tik. */
+  private nextNukeTick = 0;
+  /** Desant: 0 — yo'q, 1 — yuklash, 2 — uchish, 3 — jang. */
+  private raidPhase = 0;
+  private raidTransportId = 0;
+  private readonly raidUnits = new Set<number>();
+  private raidTick = 0;
+  private nextRaidTick = 0;
+  /** Yo'qotilgan dronni qayta qurish oralig'i. */
+  private nextDroneTick = 0;
 
   private cmds: Command[] = [];
   /** Shu o'ylashda band qilingan resurs / joylar (tile indeksi). */
   private reserved = new Set<number>();
 
   constructor(readonly team: number, readonly level: AiLevel, readonly seed: number) {
-    this.p = paramsFor(level);
-    this.rng = new Rng((seed ^ Math.imul(team + 1, 0x9e3779b1)) >>> 0);
+    // World seed'ni allaqachon jamoa bilan (team+1)*0x9e3779b1 orqali aralashtiradi — xuddi shu XOR bu yerda uni
+    // bekor qilib, hamma AI bir xil Rng olardi (bir xil narsa qurardi). Boshqa ko'paytuvchi + aralashtirish.
+    let h = Math.imul((seed ^ 0x27d4eb2d) >>> 0, 0x85ebca6b) ^ Math.imul(team + 0x51, 0xc2b2ae35);
+    h ^= h >>> 15;
+    h = Math.imul(h, 0x2c1b3c6d);
+    this.rng = new Rng((h ^ (h >>> 13)) >>> 0);
+    this.p = { ...paramsFor(level) };
+    this.persona = makePersona(this.rng, level, this.p);
     this.phase = (team * 7 + 3) % this.p.interval;
   }
 
@@ -215,7 +247,10 @@ export class AiController {
 
     this.builders(w, s);
     this.production(w, s);
+    this.raid(w, s);
     this.army(w, s);
+    this.nukes(w, s);
+    this.scouts(w, s);
 
     if (w.tick % 600 < this.p.interval) this.cleanup(w);
     return this.cmds;
@@ -256,6 +291,13 @@ export class AiController {
       enemyHeavyV: 0,
       enemySoftV: 0,
       enemyStaticV: 0,
+      laserTurrets: [],
+      silos: [],
+      drones: [],
+      transports: [],
+      enemySilos: 0,
+      enemyLaserTurrets: [],
+      enemyRangedV: 0,
     };
     for (const e of w.entities) {
       if (e.hp <= 0) continue;
@@ -293,6 +335,12 @@ export class AiController {
             case 'mint':
               s.mints.push(e);
               break;
+            case 'laser_turret':
+              s.laserTurrets.push(e);
+              break;
+            case 'nuke_silo':
+              s.silos.push(e);
+              break;
           }
           // yangilanish: tayyor bino, def.builds ichida keyingi daraja bor, navbatda yangilanish yo'q
           if (e.built >= d.buildTime) {
@@ -306,13 +354,18 @@ export class AiController {
         } else {
           s.unitCounts.set(e.defId, (s.unitCounts.get(e.defId) ?? 0) + 1);
           if (e.defId === 'builder') s.builders.push(e);
+          else if (e.defId === 'drone') s.drones.push(e);
+          else if (d.capacity > 0) s.transports.push(e);
           else if (d.weapon) s.army.push(e);
         }
       } else if (w.isEnemy(this.team, e.team)) {
         if (d.category === 'building') {
           s.enemyBuildings.push(e);
           if (d.isCommander) s.enemyHqs.push(e);
-          if (d.weapon && e.built >= d.buildTime) {
+          if (d.stockMax > 0) s.enemySilos++;
+          if (d.weapon?.intercept) {
+            if (e.built >= d.buildTime) s.enemyLaserTurrets.push(e);
+          } else if (d.weapon && e.built >= d.buildTime) {
             s.enemyThreats.push(e);
             if (!d.isCommander) s.enemyDefense++;
             if (d.weapon.targetsGround) s.enemyStaticV += d.isCommander ? HQ_GUN_VALUE : idiv(fullCost(e.defId) * e.hp, d.hp);
@@ -323,7 +376,7 @@ export class AiController {
             s.enemyAir++;
             s.enemyAirV += valueOf(e);
           }
-          if (d.weapon) {
+          if (d.weapon && !d.weapon.intercept) {
             s.enemyThreats.push(e);
             const v = valueOf(e);
             s.enemyArmyV += v;
@@ -332,6 +385,7 @@ export class AiController {
             if (id === 'scout' || id === 'light_tank' || id === 'hover' || id === 'flame_tank') s.enemyLightV += v;
             else if (id === 'heavy_tank' || id === 'titan' || id === 'mammoth') s.enemyHeavyV += v;
             else if (id === 'artillery' || id === 'aa_truck' || id === 'laser_tank' || id === 'missile_tank') s.enemySoftV += v;
+            if (id === 'artillery' || id === 'missile_tank' || id === 'bomber' || id === 'heavy_bomber') s.enemyRangedV += v;
           }
         }
       }
@@ -615,6 +669,8 @@ export class AiController {
       const wantAa = s.enemyAir >= 2 ? Math.min(p.maxAaTurrets, 1 + idiv(s.enemyAir, 4)) : 0;
       if (s.aaTurrets.length < wantAa) return 'aa_turret';
     }
+    const wantLaser = this.wantLaserTurrets(w, s);
+    if (s.laserTurrets.length < wantLaser && c >= 300 && w.isUnlocked('laser_turret', this.team)) return 'laser_turret';
     if (t >= p.turretFromTick) {
       let wantT = Math.min(p.maxTurrets, 1 + idiv(t - p.turretFromTick, 5 * MIN));
       if (t - this.lastThreatTick < 2 * MIN) wantT = Math.min(p.maxTurrets + 1, wantT + 1);
@@ -631,6 +687,18 @@ export class AiController {
     if (airOk && air === 0) return 'factory_air';
     if (p.labFromTick > 0 && t >= p.labFromTick && s.labs.length === 0 && w.incomeOf(this.team) >= 32 && w.isUnlocked('lab', this.team)) {
       return 'lab';
+    }
+    // atom stansiyasi: texnologiya uslubi, lab tayyor, iqtisod yaxshi
+    if (
+      this.persona.useNuke &&
+      s.silos.length === 0 &&
+      s.labs.some((l) => l.built >= getDef(l.defId).buildTime) &&
+      // narx qurilish davomida asta-sekin to'lanadi — jamg'arish shart emas (AI pulni doim sarflab turadi)
+      w.incomeOf(this.team) >= 40 &&
+      t - this.lastThreatTick >= MIN &&
+      w.isUnlocked('nuke_silo', this.team)
+    ) {
+      return 'nuke_silo';
     }
     // kredit zavodi: bo'sh resurs nuqtalari tugagach (yoki pul bekor tursa), zavod bor va pul yetarli
     if (
@@ -675,7 +743,7 @@ export class AiController {
       ax = Math.floor(this.gatherX / TILE);
       ay = Math.floor(this.gatherY / TILE);
       maxR = 6;
-    } else if (defId === 'aa_turret') {
+    } else if (defId === 'aa_turret' || defId === 'laser_turret') {
       ax = Math.floor((s.hq.x + idiv(this.dirX * 2, 1)) / TILE);
       ay = Math.floor((s.hq.y + idiv(this.dirY * 2, 1)) / TILE);
       maxR = 6;
@@ -751,6 +819,10 @@ export class AiController {
     for (const f of s.airF) {
       if (f.built < getDef(f.defId).buildTime) continue;
       for (let n = f.queue.length; n < qlen && cap > 0; n++) add(f, this.pickAir(w, s, f));
+    }
+    for (const f of s.silos) {
+      if (f.built < getDef(f.defId).buildTime) continue;
+      if (f.queue.length === 0 && f.ammo < getDef(f.defId).stockMax && !threatened) this.push(f, 'nuke');
     }
     for (const f of s.labs) {
       if (f.built < getDef(f.defId).buildTime) continue;
@@ -960,6 +1032,14 @@ export class AiController {
       return 'aa_truck';
     }
     const total = this.armyCount(s);
+    // lazer qalqon: uslub bo'yicha yoki dushman uzoqdan otsa / atom stansiyasi bo'lsa
+    if (can.includes('pd_tank') && total >= 4 && w.isUnlocked('pd_tank', this.team)) {
+      const need = s.enemyRangedV > 1200 || s.enemyStaticV > 2500 || s.enemySilos > 0;
+      const every = this.persona.pdEvery || (need ? 8 : 0);
+      if (every > 0 && this.count(s, 'pd_tank') * every < total) return 'pd_tank';
+    }
+    const fav = this.favorite(w, can);
+    if (fav) return fav;
     if (
       this.p.useArtillery &&
       w.isUnlocked('artillery', this.team) &&
@@ -998,9 +1078,24 @@ export class AiController {
     return 'light_tank';
   }
 
-  private pickAir(_w: WorldView, s: Snap, f: Entity): string {
+  private pickAir(w: WorldView, s: Snap, f: Entity): string {
     if (this.needAa(s)) return 'interceptor';
     const can = getDef(f.defId).builds;
+    // razvedka dronlari va desant transporti
+    if (can.includes('drone') && this.count(s, 'drone') < this.persona.drones && w.tick >= this.nextDroneTick) {
+      this.nextDroneTick = w.tick + 2 * MIN;
+      return 'drone';
+    }
+    if (
+      this.persona.useTransport &&
+      can.includes('transport') &&
+      this.count(s, 'transport') < 1 &&
+      w.tick >= idiv(this.p.firstAttackTick * 6, 10)
+    ) {
+      return 'transport';
+    }
+    const fav = this.favorite(w, can);
+    if (fav) return fav;
     const airN = this.count(s, 'gunship') + this.count(s, 'bomber') + this.count(s, 'heavy_gunship') + this.count(s, 'heavy_bomber');
     const bombers = this.count(s, 'bomber') + this.count(s, 'heavy_bomber');
     if (this.p.useBombers && s.enemyBuildings.length >= 6 && bombers * 3 < airN + 1) {
@@ -1011,6 +1106,239 @@ export class AiController {
     }
     if (can.includes('heavy_gunship') && this.count(s, 'heavy_gunship') <= this.count(s, 'gunship')) return 'heavy_gunship';
     return 'gunship';
+  }
+
+  /**
+   * Tasodifiy tanlov: variety% ehtimol bilan sevimli birliklardan biri, yana 5% — zavod qura oladigan
+   * istalgan jangovar birlik (uslubdan tashqari ham). Yo'q bo'lsa null (oddiy tanlov davom etadi).
+   */
+  private favorite(w: WorldView, can: readonly string[]): string | null {
+    const ok = (id: string) =>
+      can.includes(id) && !SPECIAL_IDS.has(id) && getDef(id).category === 'unit' && w.isUnlocked(id, this.team) &&
+      (id !== 'artillery' || this.p.useArtillery) && ((id !== 'bomber' && id !== 'heavy_bomber') || this.p.useBombers);
+    const r = this.rng.int(100);
+    if (r < this.persona.variety) {
+      const favs = this.persona.favorites.filter(ok);
+      if (favs.length) return favs[this.rng.int(favs.length)];
+    } else if (r < this.persona.variety + 5) {
+      const any = can.filter(ok);
+      if (any.length) return any[this.rng.int(any.length)];
+    }
+    return null;
+  }
+
+  /** Nechta lazer turret kerak: dushmanda atom stansiyasi bo'lsa — HQ atrofida bir nechta. */
+  private wantLaserTurrets(w: WorldView, s: Snap): number {
+    if (!s.landF.length) return 0;
+    if (s.enemySilos > 0) return this.level === 'hard' ? 4 : this.level === 'normal' ? 3 : 2;
+    if (w.tick < this.p.turretFromTick) return 0;
+    if (s.enemyRangedV > 3500) return Math.max(2, this.persona.laserTurrets);
+    return this.persona.laserTurrets;
+  }
+
+  // ------------------------------------------------------------------ atom raketa
+
+  /**
+   * Tayyor raketa bo'lsa — eng qimmatli nishonga. Lazer qalqonlar (turretlar, qalqon tanklari) ko'p bo'lsa,
+   * bir yo'la bir nechta raketa (zalp) kerak: har qalqon bitta raketaga ~450 zarar ulguradi (raketa hp 1200).
+   * Zaxira yetmasa — bu nishon o'tkazib yuboriladi (raketa yig'iladi).
+   */
+  private nukes(w: WorldView, s: Snap): void {
+    if (w.tick < this.nextNukeTick) return;
+    const silos = s.silos.filter((f) => f.ammo > 0 && f.built >= getDef(f.defId).buildTime);
+    if (!silos.length) return;
+    let ammo = 0;
+    for (const f of silos) ammo += f.ammo;
+    const R = getDef('nuke').weapon!.splash;
+    let best: Entity | null = null;
+    let bestV = 1500;
+    let bestN = 1;
+    for (const c of s.enemyBuildings) {
+      let shields = 0;
+      for (const t of s.enemyLaserTurrets) if (d2(c.x, c.y, t.x, t.y) < 13 * TILE * 13 * TILE) shields++;
+      for (const u of s.enemyUnits) if (u.defId === 'pd_tank' && d2(c.x, c.y, u.x, u.y) < 9 * TILE * 9 * TILE) shields++;
+      const need = idiv(shields * 3, 8) + 1;
+      if (need > ammo) continue;
+      let v = 0;
+      for (const b of s.enemyBuildings) {
+        if (d2(c.x, c.y, b.x, b.y) >= R * R) continue;
+        const d = getDef(b.defId);
+        v += fullCost(b.defId) + (d.isCommander ? 3000 : 0) + (d.builds.includes('builder') ? 1000 : 0);
+      }
+      for (const u of s.enemyUnits) if (d2(c.x, c.y, u.x, u.y) < R * R) v += valueOf(u);
+      // har raketa ~2500 "turadi": zalp faqat nishon arzisa
+      v = v - (need - 1) * 2500 + this.rng.int(300);
+      if (v > bestV) {
+        bestV = v;
+        best = c;
+        bestN = need;
+      }
+    }
+    if (!best) {
+      this.nextNukeTick = w.tick + 10 * 20;
+      return;
+    }
+    const ids = silos.map((f) => f.id);
+    for (let i = 0; i < bestN; i++) this.cmds.push({ type: 'launch', ids, x: best.x, y: best.y });
+    this.nextNukeTick = w.tick + 30 * 20;
+  }
+
+  // ------------------------------------------------------------------ razvedka
+
+  /** Bo'sh dronlar: dushman bazalari, resurs nuqtalari yoki tasodifiy joy bo'ylab razvedka. */
+  private scouts(w: WorldView, s: Snap): void {
+    const m = w.map;
+    for (const d of s.drones) {
+      if (d.order.type !== 'idle') continue;
+      let x: number;
+      let y: number;
+      const r = this.rng.int(3);
+      if (r === 0 && m.resources.length) {
+        const n = m.resources[this.rng.int(m.resources.length)];
+        x = n.tx * TILE + 500;
+        y = n.ty * TILE + 500;
+      } else if (r === 1) {
+        const st = m.starts[this.rng.int(m.starts.length)];
+        x = st.tx * TILE + 500;
+        y = st.ty * TILE + 500;
+      } else {
+        x = this.rng.int(m.w) * TILE + 500;
+        y = this.rng.int(m.h) * TILE + 500;
+      }
+      this.cmds.push({ type: 'move', ids: [d.id], x, y });
+    }
+  }
+
+  // ------------------------------------------------------------------ desant
+
+  /**
+   * Yuk samolyoti bilan desant: uydagi yengil/o'rta texnikani yuklaydi, dushmanning kam himoyalangan
+   * binosi (odatda ekstraktor) yoniga tushiradi; tushganlar atrofdagi binolarga hujum qiladi.
+   */
+  private raid(w: WorldView, s: Snap): void {
+    if (!this.persona.useTransport && this.raidPhase === 0) return;
+    const tr = this.raidTransportId ? w.entityById(this.raidTransportId) : undefined;
+    const reset = () => {
+      this.raidPhase = 0;
+      this.raidTransportId = 0;
+      this.raidUnits.clear();
+      this.nextRaidTick = w.tick + 2 * MIN;
+    };
+    // tirik desantchilar: sahnada yoki transport ichida
+    const inCargo = new Set<number>();
+    if (tr) for (const c of tr.cargo) inCargo.add(c.id);
+    for (const id of [...this.raidUnits]) if (!inCargo.has(id) && !w.entityById(id)) this.raidUnits.delete(id);
+
+    if (this.raidPhase === 0) {
+      if (w.tick < this.nextRaidTick || w.tick < idiv(this.p.firstAttackTick * 6, 10)) return;
+      if (w.tick - this.lastThreatTick < MIN) return;
+      const t = s.transports.find((e) => e.order.type === 'idle' && e.cargo.length === 0);
+      if (!t) return;
+      let room = getDef(t.defId).capacity;
+      const riders: number[] = [];
+      // uydagi armiyaning ko'pi bilan yarmi (baza himoyasiz qolmasin)
+      let homeN = 0;
+      for (const u of s.army) if (!this.wave.has(u.id)) homeN++;
+      if (homeN < 8) return;
+      for (const u of s.army) {
+        if (riders.length * 2 >= homeN) break;
+        if (this.wave.has(u.id)) continue;
+        const sz = cargoSize(getDef(u.defId));
+        if (sz <= 0 || sz > room) continue;
+        riders.push(u.id);
+        room -= sz;
+      }
+      if (riders.length < 3) return;
+      this.raidPhase = 1;
+      this.raidTransportId = t.id;
+      this.raidTick = w.tick;
+      for (const id of riders) this.raidUnits.add(id);
+      this.cmds.push({ type: 'board', ids: riders, targetId: t.id });
+      return;
+    }
+    if (!tr || tr.hp <= 0) {
+      // transport urib tushirildi (ichidagilar ham halok) — sahnadagilar uyga qaytadi
+      reset();
+      return;
+    }
+    if (this.raidPhase === 1) {
+      const waiting = [...this.raidUnits].filter((id) => !inCargo.has(id));
+      if (waiting.length > 0 && w.tick - this.raidTick < 40 * 20) return;
+      if (tr.cargo.length === 0) {
+        if (waiting.length) this.cmds.push({ type: 'stop', ids: waiting });
+        reset();
+        return;
+      }
+      // chiqa olmaganlar desantdan chiqariladi
+      if (waiting.length) {
+        this.cmds.push({ type: 'stop', ids: waiting });
+        for (const id of waiting) this.raidUnits.delete(id);
+      }
+      const tgt = this.raidTarget(s);
+      if (!tgt) {
+        this.cmds.push({ type: 'unload', ids: [tr.id], x: this.gatherX, y: this.gatherY });
+        this.raidPhase = 3;
+        return;
+      }
+      this.cmds.push({ type: 'unload', ids: [tr.id], x: tgt.x, y: tgt.y });
+      this.raidPhase = 2;
+      this.raidTick = w.tick;
+      return;
+    }
+    if (this.raidPhase === 2) {
+      if (tr.cargo.length > 0) {
+        // uzoq vaqt tushira olmadi (suv/tosh ustida) — uyga qaytib tushiradi
+        if (w.tick - this.raidTick > 90 * 20) {
+          this.cmds.push({ type: 'unload', ids: [tr.id], x: this.gatherX, y: this.gatherY });
+          this.raidPhase = 3;
+        }
+        return;
+      }
+      this.raidPhase = 3;
+      this.cmds.push({ type: 'move', ids: [tr.id], x: this.gatherX, y: this.gatherY });
+    }
+    // 3: jang — atrofdagi eng yaqin dushman binosiga
+    const units: Entity[] = [];
+    for (const id of this.raidUnits) {
+      const e = w.entityById(id);
+      if (e) units.push(e);
+    }
+    if (units.length === 0) {
+      if (tr.cargo.length === 0) reset();
+      return;
+    }
+    let cx = 0;
+    let cy = 0;
+    for (const u of units) {
+      cx += u.x;
+      cy += u.y;
+    }
+    cx = idiv(cx, units.length);
+    cy = idiv(cy, units.length);
+    const t = this.pickTarget(s, cx, cy, false, 0);
+    if (t) this.moveUnits(w, units, 'attackMove', t.x, t.y);
+    else {
+      this.moveUnits(w, units, 'attackMove', this.gatherX, this.gatherY);
+      reset();
+    }
+  }
+
+  /** Desant nishoni: kam himoyalangan dushman binolari ichidan tasodifiy (eng yaxshi 3 tadan biri). */
+  private raidTarget(s: Snap): Entity | null {
+    const scored: Array<{ e: Entity; v: number }> = [];
+    for (const b of s.enemyBuildings) {
+      let def = 0;
+      for (const t of s.enemyThreats) {
+        if (d2(b.x, b.y, t.x, t.y) < 9 * TILE * 9 * TILE) def += getDef(t.defId).category === 'building' ? fullCost(t.defId) : valueOf(t);
+      }
+      const fam = familyOf(b.defId);
+      const bonus = fam === 'extractor' ? 300 : getDef(b.defId).builds.includes('builder') ? 200 : 0;
+      scored.push({ e: b, v: def - bonus });
+    }
+    if (!scored.length) return null;
+    scored.sort((a, b) => a.v - b.v || a.e.id - b.e.id);
+    const n = Math.min(3, scored.length);
+    return scored[this.rng.int(n)].e;
   }
 
   // ------------------------------------------------------------------ armiya
@@ -1030,6 +1358,7 @@ export class AiController {
     let homeV = 0;
     let waveV = 0;
     for (const u of s.army) {
+      if (this.raidUnits.has(u.id)) continue;
       if (this.wave.has(u.id)) {
         wave.push(u);
         waveV += valueOf(u);

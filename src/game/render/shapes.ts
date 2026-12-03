@@ -1502,6 +1502,120 @@ const titan: Spec = {
   legs: true,
 };
 
+/** Lazer turret: oktagonal asos, ikki fokus halqali kristall nurlatgich. */
+const laserTurret: Spec = {
+  muzzleLen: 15,
+  body(c, p) {
+    c.regularPoly(0, 0, 15, 8, Math.PI / 8).fill(M1);
+    c.regularPoly(0, 0, 12.5, 8, Math.PI / 8).fill(M2);
+    c.circle(0, 0, 10.5).stroke({ width: 1.5, color: 0x7ff3ff, alpha: 0.55 });
+    teamCorners(c, 15, p, 4);
+    c.regularPoly(0, 0, 15, 8, Math.PI / 8).stroke({ width: 1, color: 0x000000, alpha: 0.6 });
+  },
+  turret(c, p) {
+    c.rect(3, -1.6, 11, 3.2).fill(M1);
+    c.rect(4, -0.7, 9, 1.4).fill({ color: 0x9ff6ff, alpha: 0.95 });
+    for (const x of [6.5, 10]) c.rect(x - 0.7, -2.6, 1.4, 5.2).fill(M3);
+    c.poly([14, -2, 16.5, 0, 14, 2]).fill(0xc8fbff);
+    c.circle(0, 0, 6).fill(p.deep);
+    c.circle(0, 0, 5).fill(p.dark);
+    c.circle(0, 0, 2.8).fill(GLASS);
+    c.circle(-0.8, -0.8, 1.2).fill({ color: 0xc8fbff, alpha: 0.85 });
+  },
+};
+
+/** Atom stansiyasi: ochiladigan shaxta qopqoqlari, radiatsiya belgisi, sovutish minoralari. */
+const nukeSilo: Spec = {
+  body(c, p, s) {
+    const h = s / 2 - 1;
+    foundation(c, h);
+    teamCorners(c, h, p, 9);
+    // sovutish minoralari
+    for (const [x, y] of [[-h + 10, -h + 10], [h - 10, -h + 10]]) {
+      c.circle(x, y, 7).fill(M1);
+      c.circle(x, y, 5.5).fill(M2);
+      c.circle(x, y, 3.2).fill(M0);
+    }
+    // shaxta
+    c.circle(0, 4, 20).fill(M0);
+    c.circle(0, 4, 18).fill(HAZARD);
+    c.circle(0, 4, 15.5).fill(M1);
+    for (let i = 0; i < 3; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI * 2) / 3;
+      const a0 = a - 0.5, a1 = a + 0.5;
+      c.poly([0, 4, Math.cos(a0) * 13, 4 + Math.sin(a0) * 13, Math.cos(a) * 14, 4 + Math.sin(a) * 14, Math.cos(a1) * 13, 4 + Math.sin(a1) * 13]).fill(HAZARD);
+    }
+    c.circle(0, 4, 3.5).fill(M0);
+    c.circle(0, 4, 2.2).fill(HAZARD);
+    c.rect(-h + 4, h - 9, 16, 4).fill(p.main);
+  },
+  lights(c) {
+    c.circle(0, 4, 2.2).fill({ color: 0xff5a3a, alpha: 0.9 });
+    c.circle(0, 4, 6).fill({ color: 0xff5a3a, alpha: 0.2 });
+  },
+};
+
+/** Lazer qalqon tanki: g'ildirakli shassi, gumbazsimon qalqon emitteri. */
+const pdTank: Spec = {
+  muzzleLen: 8,
+  body(c, p) {
+    treads(c, -11, -9.5, 22, 4.5);
+    treads(c, -11, 5, 22, 4.5);
+    bevel(c, -10, -5.5, 20, 11, 3, p.main);
+    c.rect(-9, -1, 4, 2).fill(0x7ff3ff);
+  },
+  turret(c, p) {
+    c.circle(0, 0, 6.5).fill(p.deep);
+    c.circle(0, 0, 5.5).fill(p.dark);
+    c.circle(0, 0, 4).stroke({ width: 1.2, color: 0x9ff6ff, alpha: 0.8 });
+    c.rect(2, -1, 7, 2).fill(M1);
+    c.circle(8.5, 0, 1.6).fill(0xc8fbff);
+    c.circle(0, 0, 2).fill(GLASS);
+  },
+};
+
+/** Razvedka droni: X ramali kvadrokopter, markaziy kamera. */
+const drone: Spec = {
+  body(c, p) {
+    c.moveTo(-6, -6).lineTo(6, 6).moveTo(6, -6).lineTo(-6, 6).stroke({ width: 2.2, color: M2 });
+    for (const [x, y] of [[-6, -6], [6, -6], [6, 6], [-6, 6]]) c.circle(x, y, 1.8).fill(M1);
+    c.roundRect(-3.5, -3, 7, 6, 2).fill(p.main);
+    c.roundRect(-3.5, -3, 7, 6, 2).stroke({ width: 0.8, color: 0x000000, alpha: 0.5 });
+    c.circle(3, 0, 1.5).fill(GLASS);
+    // aylanayotgan parraklar (xira disklar)
+    for (const [x, y] of [[-6, -6], [6, -6], [6, 6], [-6, 6]]) {
+      c.circle(x, y, 4.2).fill({ color: 0xc8d0da, alpha: 0.2 });
+      c.circle(x, y, 4.2).stroke({ width: 0.6, color: M4, alpha: 0.5 });
+    }
+  },
+  lights(c) {
+    c.circle(-3, 0, 1).fill(0xff5a4a);
+  },
+};
+
+/** Yuk samolyoti: keng fyuzelyaj, to'g'ri qanot, to'rt dvigatel, orqa rampa. */
+const transport: Spec = {
+  body(c, p) {
+    const wing = [4, -19, 7, -19, 4, 19, 1, 19];
+    c.poly([2, -20, 7, -20, 6, 20, 2, 20]).fill(p.dark);
+    c.poly(wing).fill(p.main);
+    c.poly([2, -20, 7, -20, 6, 20, 2, 20]).stroke({ width: 1, color: 0x000000, alpha: 0.5 });
+    for (const y of [-14, -7, 7, 14]) {
+      c.roundRect(3, y - 1.6, 7, 3.2, 1.4).fill(M1);
+      c.circle(10, y, 1.2).fill(M3);
+    }
+    // dum
+    c.poly([-14, -8, -11, -8, -10, 8, -14, 8]).fill(p.dark);
+    // fyuzelyaj
+    c.roundRect(-16, -4.2, 32, 8.4, 4).fill(M2);
+    c.roundRect(-15, -3.6, 30, 3, 2).fill({ color: 0xffffff, alpha: 0.12 });
+    c.roundRect(-16, -4.2, 32, 8.4, 4).stroke({ width: 1, color: 0x000000, alpha: 0.55 });
+    c.rect(-5, -4.2, 3, 8.4).fill(p.main);
+    c.rect(-15, -2.5, 3, 5).fill(HAZARD);
+    c.ellipse(13, 0, 2.6, 2.2).fill(GLASS);
+  },
+};
+
 /** Noma'lum ta'riflar uchun zaxira ko'rinish (modlar). */
 const genericBuilding: Spec = {
   body(c, p, s) {
@@ -1529,6 +1643,7 @@ export const SPECS: Record<string, Spec> = {
   heavy_gunship: heavyGunship, heavy_bomber: heavyBomber,
   builder, scout, light_tank: lightTank, heavy_tank: heavyTank, artillery, aa_truck: aaTruck, hover,
   gunship, bomber, interceptor, titan,
+  laser_turret: laserTurret, nuke_silo: nukeSilo, pd_tank: pdTank, drone, transport,
 };
 
 export function specOf(defId: string, building: boolean): Spec {

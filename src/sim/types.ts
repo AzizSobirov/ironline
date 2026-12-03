@@ -75,7 +75,11 @@ export type Order =
   | { type: 'guard'; targetId: number }
   /** Patrul marshruti: pts[0] — birlik buyruq olgan joy, keyingilari — bosilgan nuqtalar (Shift bilan qo'shiladi).
    *  i — hozir borilayotgan nuqta indeksi; oxirgisidan keyin 0 ga qaytadi (aylanma marshrut). */
-  | { type: 'patrol'; pts: { x: number; y: number }[]; i: number };
+  | { type: 'patrol'; pts: { x: number; y: number }[]; i: number }
+  /** Yer birligi: o'z transportiga chiqish. */
+  | { type: 'board'; targetId: number }
+  /** Transport: nuqtaga uchib borib, yukni tushirish. */
+  | { type: 'unload'; x: number; y: number };
 
 export interface ProductionItem {
   defId: string;
@@ -105,6 +109,10 @@ export interface Entity {
   queue: ProductionItem[];
   /** Yig'ilish nuqtasi (zavod), milli-tile; yo'q bo'lsa null. */
   rally: { x: number; y: number } | null;
+  /** Atom stansiyasi: tayyor raketalar soni. */
+  ammo: number;
+  /** Transport ichidagi birliklar (sahnada yo'q; id tartibida emas — chiqish tartibida). */
+  cargo: Entity[];
   // Faqat render uchun (hash'ga kirmaydi):
   px: number; // oldingi tik joyi
   py: number;
@@ -129,6 +137,8 @@ export interface Projectile {
   speed: number;
   hitsAir: boolean;
   hitsGround: boolean;
+  /** Lazer qalqon uchun "jon": 0 ga tushsa snaryad havoda yo'q qilinadi. */
+  hp: number;
 }
 
 // ------------------------------------------------------------------ buyruqlar
@@ -146,7 +156,13 @@ export type Command =
   | { type: 'stance'; ids: number[]; stance: Stance }
   | { type: 'produce'; factoryIds: number[]; defId: string; count: number } // count < 0 => bekor qilish
   | { type: 'rally'; factoryIds: number[]; x: number; y: number }
-  | { type: 'selfDestruct'; ids: number[] };
+  | { type: 'selfDestruct'; ids: number[] }
+  /** Yer birliklarini transportga chiqarish. */
+  | { type: 'board'; ids: number[]; targetId: number; queued?: boolean }
+  /** Transport(lar) yukini (x,y) atrofiga tushirish. */
+  | { type: 'unload'; ids: number[]; x: number; y: number; queued?: boolean }
+  /** Atom stansiyasidan (ids ichidagi zaxirasi bor birinchi stansiya) bitta raketa uchirish. */
+  | { type: 'launch'; ids: number[]; x: number; y: number };
 
 /** step() ga beriladigan buyruq + kim yubordi (sim jamoani tekshiradi). */
 export interface TeamCommand {
@@ -166,7 +182,13 @@ export type SimEvent =
   | { type: 'produced'; id: number; team: number; defId: string }
   | { type: 'underAttack'; team: number; x: number; y: number; /** Bino (true) yoki birlik (false) zarar oldi. */ building: boolean }
   | { type: 'notEnoughCredits'; team: number }
-  | { type: 'playerDefeated'; team: number };
+  | { type: 'playerDefeated'; team: number }
+  /** Atom raketa uchirildi (hammaga ogohlantirish). x,y — nishon. */
+  | { type: 'nukeLaunch'; team: number; x: number; y: number; sx: number; sy: number }
+  /** Lazer qalqon snaryadni urib tushirdi. */
+  | { type: 'intercept'; team: number; x: number; y: number; kind: string }
+  /** Birliklar transportga chiqdi / tushdi (UI tanlovni yangilashi uchun). */
+  | { type: 'cargo'; team: number; transportId: number };
 
 // ------------------------------------------------------------------ dunyo ko'rinishi
 

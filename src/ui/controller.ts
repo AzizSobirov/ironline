@@ -2,10 +2,10 @@
 import type { InputCallbacks, Mods } from '../game/input';
 import { MILLI_TO_PX, TILE_PX } from '../game/camera';
 import type { Entity, ResourceNode } from '../sim/types';
-import { getDef } from '../sim/defs';
+import { cargoSize, getDef } from '../sim/defs';
 import { LOCAL_TEAM, type GameCtx } from './ctx';
 
-export type TargetCmd = 'attackMove' | 'patrol' | 'guard';
+export type TargetCmd = 'attackMove' | 'patrol' | 'guard' | 'unload' | 'launch';
 
 export type Mode =
   | { kind: 'none' }
@@ -22,6 +22,8 @@ const TARGET_HINT: Record<TargetCmd, string> = {
   attackMove: 'Hujum-yurish: nuqtani tanlang',
   patrol: 'Patrul: nuqtalarni ketma-ket bosing',
   guard: "Qo'riqlash: o'z ob'ektingizni tanlang",
+  unload: 'Yukni tushirish: joyni tanlang',
+  launch: 'Atom raketa: nishonni tanlang',
 };
 
 const GROUP_DBL_MS = 400;
@@ -98,7 +100,17 @@ export class Controller {
 
   /** Birlik chiqaradigan zavodlar (yig'ilish nuqtasi uchun; faqat yangilanish beradigan binolar — masalan, ekstraktor — kirmaydi). */
   selRallyFactories(): Entity[] {
-    return this.selFactories().filter((f) => this.world.def(f).builds.some((id) => !getDef(id).upgradeFrom));
+    return this.selFactories().filter((f) => this.world.def(f).builds.some((id) => !getDef(id).upgradeFrom && getDef(id).category === 'unit'));
+  }
+
+  /** Tanlangan transportlar. */
+  selTransports(): Entity[] {
+    return this.selUnits().filter((e) => this.world.def(e).capacity > 0);
+  }
+
+  /** Tanlangan tayyor atom stansiyalari. */
+  selSilos(): Entity[] {
+    return this.selFactories().filter((e) => this.world.def(e).stockMax > 0);
   }
 
   private setSelection(ids: Iterable<number>, additive = false): void {
@@ -215,6 +227,17 @@ export class Controller {
   }
 
   beginTarget(cmd: TargetCmd): void {
+    if (cmd === 'launch') {
+      const silos = this.selSilos();
+      if (!silos.length) return;
+      if (!silos.some((f) => f.ammo > 0)) {
+        this.ctx.toast("Tayyor atom raketa yo'q", 'warn', 'nuke-empty', 1500);
+        return;
+      }
+      this.setMode({ kind: 'target', cmd, added: 0 });
+      return;
+    }
+    if (cmd === 'unload' && !this.selTransports().some((t) => t.cargo.length > 0)) return;
     if (this.selUnits().length === 0) return;
     this.setMode({ kind: 'target', cmd, added: 0 });
   }
@@ -425,6 +448,18 @@ export class Controller {
       return;
     }
 
+    // o'z transportini bosish — sig'adigan yer birliklari ichiga chiqadi
+    if (target && target.team === LOCAL_TEAM && this.world.def(target).capacity > 0) {
+      const riders = units.filter((u) => u.id !== target.id && cargoSize(this.world.def(u)) > 0).map((u) => u.id);
+      if (riders.length) {
+        this.ctx.submit({ type: 'board', ids: riders, targetId: target.id, queued });
+        r.addPing(target.x * MILLI_TO_PX, target.y * MILLI_TO_PX, 'move');
+        const rest = ids.filter((id) => !riders.includes(id));
+        if (rest.length) this.moveIds(rest, wp.x, wp.y, queued, false);
+        return;
+      }
+    }
+
     const builders = this.selBuilders();
     if (builders.length && target && target.team === LOCAL_TEAM && !builders.some((b) => b.id === target.id)) {
       const d = this.world.def(target);
@@ -461,10 +496,26 @@ export class Controller {
 
   /** Nishon rejimidagi bosish (ekran yoki minimap). Dunyo pikselida. */
   private execTarget(cmd: TargetCmd, wx: number, wy: number, target: Entity | null, queued: boolean): boolean {
-    const ids = this.selUnits().map((e) => e.id);
-    if (!ids.length) return true;
     const r = this.ctx.renderer;
     const p = this.clampWorld(wx, wy);
+    if (cmd === 'launch') {
+      const silos = this.selSilos().map((f) => f.id);
+      if (silos.length) {
+        this.ctx.submit({ type: 'launch', ids: silos, x: this.milli(p.x), y: this.milli(p.y) });
+        r.addPing(p.x, p.y, 'attack');
+      }
+      return true;
+    }
+    if (cmd === 'unload') {
+      const tids = this.selTransports().map((t) => t.id);
+      if (tids.length) {
+        this.ctx.submit({ type: 'unload', ids: tids, x: this.milli(p.x), y: this.milli(p.y), queued });
+        r.addPing(p.x, p.y, 'move');
+      }
+      return true;
+    }
+    const ids = this.selUnits().map((e) => e.id);
+    if (!ids.length) return true;
     if (cmd === 'attackMove') {
       if (target && this.world.isEnemy(LOCAL_TEAM, target.team)) {
         this.ctx.submit({ type: 'attack', ids, targetId: target.id, queued });
@@ -675,6 +726,11 @@ export class Controller {
     if (own) {
       // Qurilayotgan/shikastlangan o'z binosi yoki (faqat quruvchilar tanlangan bo'lsa) shikastlangan
       // birligini bosish — quruvchilar ta'mirlaydi
+      // O'z transportini bosish: tanlangan yer texnikasi ichiga chiqadi
+      if (this.world.def(own).capacity > 0 && !this.ctx.selection.has(own.id) && this.selUnits().some((u) => cargoSize(this.world.def(u)) > 0)) {
+        this.contextOrder(sx, sy, mods.shift, touch);
+        return;
+      }
       const onlyBuilders = this.selUnits().length > 0 && this.selUnits().length === this.selBuilders().length;
       if (this.selBuilders().length && (this.world.isBuilding(own) || onlyBuilders) && !this.ctx.selection.has(own.id)) {
         const d = this.world.def(own);
@@ -762,6 +818,18 @@ export class Controller {
       case 'g':
         this.beginTarget('guard');
         return true;
+      case 'u':
+        if (this.selTransports().length) {
+          this.beginTarget('unload');
+          return true;
+        }
+        break;
+      case 'l':
+        if (this.selSilos().length && !this.selUnits().length) {
+          this.beginTarget('launch');
+          return true;
+        }
+        break;
     }
     if (this.panelActive() && this.panelHotkey(lower, e.shiftKey)) return true;
     return false;

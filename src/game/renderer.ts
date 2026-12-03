@@ -16,6 +16,9 @@ const SEL_OWN = 0x7dff9a;
 const SEL_ENEMY = 0xff6a5a;
 const SEL_OTHER = 0xf2c84b;
 const PATROL_COL = 0x7ad7ff;
+/** Ob'ekt qatlamlari shuncha render guruhga bo'linadi (har biri o'z indeks buferida, 65535 vertexdan kam). */
+const BUCKETS = 8;
+const bucket = (layer: Container, id: number): Container => layer.children[id % BUCKETS] as Container;
 const HEAL_COL = 0x62e07a;
 /** Patrul ko'rinishi bir vaqtda chiziladigan birliklar soni (shovqinni cheklash). */
 const PATROL_DRAW_CAP = 40;
@@ -149,6 +152,15 @@ export class Renderer implements RendererApi {
       this.ghost,
       this.ov,
     );
+    // Og'ir qatlamlar — alohida render guruhlar: har biri o'z vertex/indeks buferida batch'lanadi.
+    // Bitta umumiy batch 65535 vertexdan oshsa Pixi 32-bit indekslarga o'tadi va ba'zi mobil GPU'lar
+    // buni noto'g'ri chizadi (bitta nuqtaga yig'iluvchi "nurlar"). Bonus: kamera surilganda
+    // vertexlar qayta hisoblanmaydi (transform GPU'da).
+    this.worldLayer.isRenderGroup = true;
+    for (const l of [this.terrain.baseLayer, this.terrain.topLayer, this.terrain.nodeLayer, this.fx.layer]) l.isRenderGroup = true;
+    // ob'ektlar ko'p bo'lishi mumkin — har qatlam BUCKETS ta render guruhga bo'linadi (id bo'yicha)
+    for (const l of [this.shadowLayer, this.buildingLayer, this.unitLayer, this.airLayer])
+      for (let i = 0; i < BUCKETS; i++) l.addChild(new Container({ isRenderGroup: true }));
     app.stage.addChild(this.worldLayer, this.screenOv);
   }
 
@@ -471,15 +483,15 @@ export class Renderer implements RendererApi {
     if (rotor) root.addChild(rotor);
 
     if (building) {
-      this.buildingLayer.addChild(root);
-      this.shadowLayer.addChild(shadow);
+      bucket(this.buildingLayer, e.id).addChild(root);
+      bucket(this.shadowLayer, e.id).addChild(shadow);
     } else if (air) {
-      this.airLayer.addChild(root);
+      bucket(this.airLayer, e.id).addChild(root);
       this.airShadowLayer.addChild(shadow);
       shadow.scale.set(0.8);
     } else {
-      this.unitLayer.addChild(root);
-      this.shadowLayer.addChild(shadow);
+      bucket(this.unitLayer, e.id).addChild(root);
+      bucket(this.shadowLayer, e.id).addChild(shadow);
     }
     return {
       key, defId: e.defId, team: e.team, building, air, spec, def,
@@ -550,13 +562,38 @@ export class Renderer implements RendererApi {
             const st = this.fog.tileState(Math.floor(e.x / 1000), Math.floor(e.y / 1000));
             if (!this.friendly(e.team) || st < FOG_EXPLORED) break;
           }
-          if (e.splash > 0) {
+          if (e.splash >= 4000) {
+            // atom portlashi: oq chaqnash, kengayuvchi zarba to'lqinlari, qo'ziqorin tutuni
+            const R = e.splash * MP;
+            fx.explosion(x, y, R * 0.55, 0, true);
+            for (let i = 0; i < 10; i++) {
+              const a = (i / 10) * Math.PI * 2;
+              fx.explosion(x + Math.cos(a) * R * 0.45, y + Math.sin(a) * R * 0.45, R * 0.22, 0.05 + (i % 3) * 0.08, false);
+            }
+            fx.ring(x, y, 4, R * 1.1, 0xfff4d0, 0.9, 6);
+            fx.ring(x, y, 4, R * 0.8, 0xff9a40, 1.3, 4);
+            for (let i = 0; i < 14; i++) fx.smoke(x + (Math.random() - 0.5) * R * 0.8, y + (Math.random() - 0.5) * R * 0.8, R * 0.25);
+            fx.scorch(x, y, R * 0.7);
+          } else if (e.splash > 0) {
             const size = Math.max(6, e.splash * MP * 0.75);
             fx.explosion(x, y, size, 0, size > 10);
             if (e.splash >= 600) fx.scorch(x, y, size * 0.6);
           } else {
             fx.muzzle(x, y, 3.5, 0xffc070);
             fx.spark(x, y, 2);
+          }
+          break;
+        }
+        case 'intercept': {
+          const x = e.x * MP, y = e.y * MP;
+          if (!this.near(x, y, 150)) break;
+          if (!this.friendly(e.team) && !this.fog.pointVisible(e.x, e.y)) break;
+          if (e.kind === 'nuke') {
+            fx.explosion(x, y, 26, 0, true);
+            fx.ring(x, y, 3, 40, 0xbff6ff, 0.6, 3);
+          } else {
+            fx.muzzle(x, y, 4, 0xbff6ff);
+            fx.spark(x, y, 3, 0xbff6ff);
           }
           break;
         }
@@ -814,6 +851,15 @@ export class Renderer implements RendererApi {
   private drawProjectiles(world: WorldView, alpha: number): void {
     const g = this.dyn;
     for (const p of world.projectiles) {
+      if (p.kind === 'nuke') {
+        // nishon doirasi hammaga ko'rinadi (ogohlantirish)
+        const R = p.splash * MP;
+        const pulse = 0.5 + 0.5 * Math.sin(this.time * 8);
+        const tx = p.tx * MP, ty = p.ty * MP;
+        g.circle(tx, ty, R).stroke({ width: 2, color: 0xff3a2a, alpha: 0.45 + 0.4 * pulse });
+        g.circle(tx, ty, R).fill({ color: 0xff3a2a, alpha: 0.06 + 0.06 * pulse });
+        g.moveTo(tx - 10, ty).lineTo(tx + 10, ty).moveTo(tx, ty - 10).lineTo(tx, ty + 10).stroke({ width: 2, color: 0xff5a4a, alpha: 0.8 });
+      }
       const x = (p.px + (p.x - p.px) * alpha) * MP;
       const y = (p.py + (p.y - p.py) * alpha) * MP;
       if (x < this.vx0 - 20 || x > this.vx1 + 20 || y < this.vy0 - 20 || y > this.vy1 + 20) continue;
@@ -826,6 +872,23 @@ export class Renderer implements RendererApi {
       const l = Math.hypot(dx, dy) || 1;
       const ux = dx / l, uy = dy / l;
       switch (p.kind) {
+        case 'nuke': {
+          // katta raketa: korpus, stabilizatorlar, alanga
+          const nx = -uy, ny = ux;
+          g.moveTo(x - ux * 14, y - uy * 14).lineTo(x + ux * 6, y + uy * 6).stroke({ width: 5, color: 0xdedede });
+          g.circle(x + ux * 6, y + uy * 6, 2.6).fill(0xff4a3a);
+          g.poly([
+            x - ux * 14 + nx * 5, y - uy * 14 + ny * 5,
+            x - ux * 9, y - uy * 9,
+            x - ux * 14 - nx * 5, y - uy * 14 - ny * 5,
+          ]).fill(0x8a8a8a);
+          g.circle(x - ux * 4, y - uy * 4, 2).fill(0xf2c84b);
+          const fl = 0.7 + 0.3 * Math.sin(this.time * 50 + p.id);
+          g.circle(x - ux * 17, y - uy * 17, 4 * fl).fill({ color: 0xffb050, alpha: 0.9 });
+          g.circle(x - ux * 17, y - uy * 17, 2 * fl).fill(0xfff0c0);
+          this.fx.trail(x - ux * 18, y - uy * 18);
+          break;
+        }
         case 'missile': {
           g.moveTo(x - ux * 5, y - uy * 5).lineTo(x + ux * 1.5, y + uy * 1.5).stroke({ width: 2, color: 0xe6e6e6 });
           g.circle(x - ux * 5.5, y - uy * 5.5, 1.8).fill({ color: 0xffb050, alpha: 0.9 });
@@ -878,8 +941,11 @@ export class Renderer implements RendererApi {
         const s = d ? d.size : 1;
         return { x: (o.tx + s / 2) * TILE_PX, y: (o.ty + s / 2) * TILE_PX, c: SEL_OTHER };
       }
+      case 'unload':
+        return { x: o.x * MP, y: o.y * MP, c: 0x7ad7ff };
       case 'attack':
       case 'repair':
+      case 'board':
       case 'guard': {
         const t = world.entityById(o.targetId);
         if (!t || !this.fog.entityVisible(world, t)) return null;

@@ -357,9 +357,13 @@ describe('balans: HQ yangilanishi', () => {
     expect(hq.defId).toBe('hq_t3');
     expect(hq.hp).toBe(DEFS.hq_t3.hp);
     expect(DEFS.hq_t3.isCommander).toBe(true);
-    // qo'mondon: hq_t3 yo'q qilinsa jamoa yutqazadi (boshqa binolar bo'lsa ham)
+    // shtab yo'q qilinsa ham quruvchilar bor ekan — o'yin davom etadi
     expect(w.winner).toBe(-1);
     hq.hp = 0;
+    run(w, 5);
+    expect(w.winner).toBe(-1);
+    // quruvchi ham, quruvchi chiqaradigan bino ham qolmasa — mag'lubiyat
+    for (const e of w.entities) if (e.team === 0 && (e.d.buildPower > 0 || e.d.builds.includes('builder'))) e.hp = 0;
     run(w, 5);
     expect(w.winner).toBe(1);
   });

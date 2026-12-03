@@ -41,14 +41,21 @@ export interface ChatMsg {
   text: string;
 }
 
+/** Build vaqtida berilgan standart relay manzili (masalan Vercel'da VITE_RELAY_URL=wss://relay.example.com). */
+export const BUILD_RELAY_URL: string = (import.meta.env?.VITE_RELAY_URL as string | undefined)?.trim() ?? '';
+
 export function defaultServerAddr(): string {
-  return (typeof location !== 'undefined' && location.hostname) || 'localhost';
+  return BUILD_RELAY_URL || (typeof location !== 'undefined' && location.hostname) || 'localhost';
 }
 
-/** 'host' -> ws://host:NET_PORT; 'host:1234' saqlanadi; 'ws://...' / 'wss://...' o'zgarmaydi. */
-export function serverUrl(addr: string): string {
+/**
+ * 'host' -> ws://host:NET_PORT; 'host:1234' saqlanadi; 'ws://...' / 'wss://...' o'zgarmaydi.
+ * Sahifa HTTPS'da bo'lsa brauzer ws:// ni bloklaydi, shuning uchun sxemasiz manzil wss:// bo'ladi (port berilmasa 443).
+ */
+export function serverUrl(addr: string, secure = typeof location !== 'undefined' && location.protocol === 'https:'): string {
   const a = addr.trim() || 'localhost';
   if (/^wss?:\/\//i.test(a)) return a;
+  if (secure) return `wss://${a}`;
   // IPv6 [::1] yoki [::1]:port
   if (a.startsWith('[')) return /\]:\d+$/.test(a) ? `ws://${a}` : `ws://${a}:${NET_PORT}`;
   return /:\d+$/.test(a) ? `ws://${a}` : `ws://${a}:${NET_PORT}`;

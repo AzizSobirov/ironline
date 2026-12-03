@@ -3,7 +3,7 @@
 // Barcha qiymatlar butun sonlar: masofa milli-tile (1 tile = 1000), vaqt tik (1 tik = 50 ms, 20 tik = 1 s).
 
 export type MoveType = 'land' | 'hover' | 'air' | 'water' | 'none'; // 'none' = bino
-export type ProjectileKind = 'bullet' | 'shell' | 'missile' | 'laser' | 'flak' | 'flame';
+export type ProjectileKind = 'bullet' | 'shell' | 'missile' | 'laser' | 'flak' | 'flame' | 'nuke';
 
 export interface WeaponDef {
   range: number; // milli-tile
@@ -26,13 +26,19 @@ export interface WeaponDef {
    * Qiymatlar render/shapes.ts dagi stvollar bilan mos bo'lishi kerak.
    */
   barrels?: number[];
+  /**
+   * Lazer qalqon: ob'ektlarga emas, dushmanning uchib kelayotgan snaryadlariga (snaryad, raketa, flak,
+   * atom raketa) otadi va ularni havoda yo'q qiladi. damage — snaryad "jon"idan ayiriladi.
+   */
+  intercept?: boolean;
 }
 
 export interface EntityDef {
   id: string;
   name: string;
   desc: string;
-  category: 'unit' | 'building';
+  /** 'missile' — zavodda zaxiraga ishlab chiqariladigan raketa (atom stansiyasi): sahnaga chiqmaydi. */
+  category: 'unit' | 'building' | 'missile';
   hp: number;
   cost: number; // kredit
   buildTime: number; // tik
@@ -69,6 +75,19 @@ export interface EntityDef {
   healRate: number;
   /** Bir vaqtda davolanadigan birliklar soni. */
   healTargets: number;
+  /** Transport: ichiga sig'adigan yuk birliklari (cargoSize yig'indisi). 0 = transport emas. */
+  capacity: number;
+  /** Raketa zaxirasi: bino bir vaqtda saqlay oladigan tayyor raketalar soni (atom stansiyasi). */
+  stockMax: number;
+}
+
+/** Transportda birlik egallaydigan joy (o'lchamiga qarab); 0 = sig'maydi (havo, suv, juda katta). */
+export function cargoSize(d: EntityDef): number {
+  if (d.category !== 'unit' || (d.move !== 'land' && d.move !== 'hover')) return 0;
+  if (d.radius <= 400) return 1;
+  if (d.radius <= 500) return 2;
+  if (d.radius <= 600) return 3;
+  return 0;
 }
 
 /** Zirh qancha bo'lmasin, zarbaning kamida shu foizi o'tadi. */
@@ -108,6 +127,8 @@ function def(d: DefInput): EntityDef {
     healRange: 0,
     healRate: 0,
     healTargets: 4,
+    capacity: 0,
+    stockMax: 0,
     isCommander: false,
     hotkey: '',
     ...d,
@@ -132,13 +153,13 @@ function def(d: DefInput): EntityDef {
 //   vertolyot 24 zarba (binoga 14) — zirhli binolarga sekin; bazani yiqitish uchun bombardimonchi kerak.
 const BUILDINGS: EntityDef[] = [
   def({
-    id: 'hq', name: 'Shtab', desc: "Bosh qarorgoh. Quruvchi chiqaradi, daromad beradi. Yo'qotilsa — mag'lubiyat.",
+    id: 'hq', name: 'Shtab', desc: "Bosh qarorgoh. Quruvchi chiqaradi, daromad beradi. Quruvchi ham, quruvchi chiqaradigan bino ham qolmasa — mag'lubiyat.",
     category: 'building', hp: 4500, cost: 0, buildTime: 1, size: 3, income: 10, armor: 4, sight: 10000,
     weapon: W({ range: 6500, damage: 14, cooldown: 7, projectile: 'bullet', targetsAir: true, barrels: [-94, 94] }),
     builds: ['builder', 'hq_t2'], isCommander: true,
   }),
   def({
-    id: 'hq_t2', name: 'Shtab T2', desc: "Mustahkamlangan shtab: qalin zirh, kuchli qurol, ko'proq daromad. Yo'qotilsa — mag'lubiyat.",
+    id: 'hq_t2', name: 'Shtab T2', desc: "Mustahkamlangan shtab: qalin zirh, kuchli qurol, ko'proq daromad.",
     category: 'building', hp: 7000, cost: 1200, buildTime: 450, size: 3, income: 18, armor: 7, sight: 11000, hotkey: 'u',
     weapon: W({ range: 7500, damage: 17, cooldown: 5, projectile: 'shell', speed: 600, splash: 300, targetsAir: true, barrels: [-113, 113] }),
     builds: ['builder', 'hq_t3'], isCommander: true, upgradeFrom: 'hq', requires: 'factory_land',
@@ -172,30 +193,30 @@ const BUILDINGS: EntityDef[] = [
   def({
     id: 'factory_land_t2', name: 'Quruqlik zavodi T2', desc: "Yangilangan zavod: olovli va lazer tanklar ochiladi. Oldingi texnika ham chiqariladi.",
     category: 'building', hp: 2600, cost: 800, buildTime: 380, size: 3, armor: 5, hotkey: 'u',
-    builds: ['builder', 'scout', 'light_tank', 'heavy_tank', 'artillery', 'aa_truck', 'hover', 'flame_tank', 'laser_tank', 'factory_land_t3'],
+    builds: ['builder', 'scout', 'light_tank', 'heavy_tank', 'artillery', 'aa_truck', 'hover', 'flame_tank', 'laser_tank', 'pd_tank', 'factory_land_t3'],
     upgradeFrom: 'factory_land',
   }),
   def({
     id: 'factory_land_t3', name: 'Quruqlik zavodi T3', desc: "Eng yuqori darajadagi zavod: raketa tanki va Mamont ochiladi. Tajriba markazi kerak.",
     category: 'building', hp: 3600, cost: 1400, buildTime: 480, size: 3, armor: 7, hotkey: 'u',
-    builds: ['builder', 'scout', 'light_tank', 'heavy_tank', 'artillery', 'aa_truck', 'hover', 'flame_tank', 'laser_tank', 'missile_tank', 'mammoth'],
+    builds: ['builder', 'scout', 'light_tank', 'heavy_tank', 'artillery', 'aa_truck', 'hover', 'flame_tank', 'laser_tank', 'pd_tank', 'missile_tank', 'mammoth'],
     upgradeFrom: 'factory_land_t2', requires: 'lab',
   }),
   def({
     id: 'factory_air', name: 'Aerodrom', desc: 'Vertolyot va samolyotlar.',
     category: 'building', hp: 1500, cost: 700, buildTime: 340, size: 3, armor: 3, hotkey: 'a',
-    builds: ['gunship', 'bomber', 'interceptor', 'factory_air_t2'], requires: 'factory_land',
+    builds: ['drone', 'gunship', 'bomber', 'interceptor', 'transport', 'factory_air_t2'], requires: 'factory_land',
   }),
   def({
     id: 'factory_air_t2', name: 'Aerodrom T2', desc: "Yangilangan aerodrom: og'ir vertolyot ochiladi.",
     category: 'building', hp: 2300, cost: 900, buildTime: 400, size: 3, armor: 5, hotkey: 'u',
-    builds: ['gunship', 'bomber', 'interceptor', 'heavy_gunship', 'factory_air_t3'],
+    builds: ['drone', 'gunship', 'bomber', 'interceptor', 'transport', 'heavy_gunship', 'factory_air_t3'],
     upgradeFrom: 'factory_air',
   }),
   def({
     id: 'factory_air_t3', name: 'Aerodrom T3', desc: "Eng yuqori darajadagi aerodrom: strategik bombardimonchi ochiladi. Tajriba markazi kerak.",
     category: 'building', hp: 3200, cost: 1500, buildTime: 500, size: 3, armor: 7, hotkey: 'u',
-    builds: ['gunship', 'bomber', 'interceptor', 'heavy_gunship', 'heavy_bomber'],
+    builds: ['drone', 'gunship', 'bomber', 'interceptor', 'transport', 'heavy_gunship', 'heavy_bomber'],
     upgradeFrom: 'factory_air_t2', requires: 'lab',
   }),
   def({
@@ -270,6 +291,16 @@ const BUILDINGS: EntityDef[] = [
     upgradeFrom: 'mint_t2', requires: 'lab',
   }),
   def({
+    id: 'laser_turret', name: 'Lazer turret', desc: "Lazer qalqon: dushman snaryadlari, raketalari va atom raketasini havoda urib tushiradi. Ob'ektlarga otmaydi.",
+    category: 'building', hp: 1200, cost: 450, buildTime: 200, size: 1, armor: 6, hotkey: 'd', requires: 'factory_land',
+    weapon: W({ range: 8000, damage: 40, cooldown: 5, projectile: 'laser', targetsGround: false, intercept: true }),
+  }),
+  def({
+    id: 'nuke_silo', name: 'Atom stansiyasi', desc: "Atom raketalarini ishlab chiqaradi (3 tagacha zaxira). Raketa xaritaning istalgan nuqtasiga uchiriladi; lazer turretlar uni urib tushirishi mumkin.",
+    category: 'building', hp: 3000, cost: 2000, buildTime: 600, size: 3, armor: 6, hotkey: 'n', requires: 'lab',
+    builds: ['nuke'], stockMax: 3,
+  }),
+  def({
     id: 'wall', name: 'Devor', desc: "Arzon to'siq.",
     category: 'building', hp: 600, cost: 25, buildTime: 30, size: 1, armor: 8, hotkey: 'w', sight: 2000,
   }),
@@ -280,7 +311,7 @@ const UNITS: EntityDef[] = [
   def({
     id: 'builder', name: 'Quruvchi', desc: "Binolar quradi va ta'mirlaydi.",
     category: 'unit', hp: 300, cost: 150, buildTime: 120, speed: 80, radius: 380, hotkey: 'b',
-    buildPower: 1, builds: ['extractor', 'factory_land', 'factory_air', 'lab', 'repair_bay', 'mint', 'turret', 'aa_turret', 'wall'],
+    buildPower: 1, builds: ['extractor', 'factory_land', 'factory_air', 'lab', 'repair_bay', 'mint', 'turret', 'aa_turret', 'laser_turret', 'nuke_silo', 'wall'],
   }),
   def({
     id: 'scout', name: 'Razvedka', desc: "Tez va arzon, uzoqni ko'radi: razvedka, ekstraktor va quruvchilarga hujum uchun. Zirhga ojiz.",
@@ -359,14 +390,39 @@ const UNITS: EntityDef[] = [
     weapon: W({ range: 2200, damage: 140, cooldown: 90, projectile: 'shell', speed: 320, splash: 1800, vsBuilding: 400 }),
   }),
   def({
+    id: 'pd_tank', name: 'Lazer qalqon tanki', desc: "Qo'shin bilan yuradigan lazer qalqon: atrofga uchib kelgan snaryad va raketalarni urib tushiradi. O'zi hujum qilmaydi.",
+    category: 'unit', hp: 480, cost: 380, buildTime: 160, speed: 80, radius: 360, armor: 3, hotkey: 'k',
+    weapon: W({ range: 5500, damage: 40, cooldown: 7, projectile: 'laser', targetsGround: false, intercept: true }),
+  }),
+  def({
+    id: 'drone', name: 'Razvedka droni', desc: "Arzon, juda tez uchuvchi dron: uzoqni ko'radi. Qurolsiz — razvedka uchun.",
+    category: 'unit', hp: 90, cost: 100, buildTime: 60, speed: 175, radius: 240, move: 'air', sight: 13000, hotkey: 'd',
+  }),
+  def({
+    id: 'transport', name: 'Yuk samolyoti', desc: "Ichiga 8 o'ringacha yer texnikasini oladi (yengil — 1, og'ir — 2, Mamont — 3). Qurolsiz; urib tushirilsa yuk ham halok bo'ladi.",
+    category: 'unit', hp: 950, cost: 450, buildTime: 200, speed: 120, radius: 520, armor: 3, move: 'air', sight: 9000, hotkey: 'y',
+    capacity: 8,
+  }),
+  def({
     id: 'titan', name: 'Titan', desc: "Eksperimental yuruvchi: qo'sh lazer, yer va havo nishonlariga. Juda qimmat, juda kuchli.",
     category: 'unit', hp: 5200, cost: 3500, buildTime: 900, speed: 40, radius: 800, armor: 12, hotkey: 'x', sight: 11000,
     weapon: W({ range: 9000, damage: 63, cooldown: 15, projectile: 'laser', targetsAir: true, barrels: [-156, 156] }),
   }),
 ];
 
+// --------------------------------------------------------------- raketalar (zaxira)
+// hp — uchib ketayotgan raketaning "joni" (lazer qalqon shuni kamaytiradi). weapon — portlash.
+const MISSILES: EntityDef[] = [
+  def({
+    id: 'nuke', name: 'Atom raketa', desc: "Juda katta radiusdagi portlash: bazani bir zarbada vayron qiladi. Atom stansiyasidan istalgan nuqtaga uchiriladi.",
+    // hp: bitta lazer turret yaqinlashib kelayotgan raketaga ~450 zarar ulguradi — 3 tasi kerak
+    category: 'missile', hp: 1200, cost: 1500, buildTime: 1200, hotkey: 'n',
+    weapon: W({ range: 0, damage: 5000, cooldown: 0, projectile: 'nuke', speed: 140, splash: 6000, targetsAir: true }),
+  }),
+];
+
 export const DEFS: Record<string, EntityDef> = {};
-for (const d of [...BUILDINGS, ...UNITS]) DEFS[d.id] = d;
+for (const d of [...BUILDINGS, ...UNITS, ...MISSILES]) DEFS[d.id] = d;
 
 export const BUILDING_IDS = BUILDINGS.map((d) => d.id);
 export const UNIT_IDS = UNITS.map((d) => d.id);

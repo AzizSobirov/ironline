@@ -7,7 +7,9 @@ import { UI_EXTRA_ICONS } from './icons';
 
 /** Qurol: nishon turlari, masofa (tile), DPS; vsBuilding — binolarga ko'paytiruvchi (masalan "×4"), 100% bo'lsa null. */
 export function weaponSummary(w: WeaponDef): { targets: string; range: string; dps: string; vsBuilding: string | null } {
-  const t = w.targetsGround && w.targetsAir ? 'quruqlik + havo' : w.targetsAir ? 'faqat havo' : 'faqat quruqlik';
+  const t = w.intercept
+    ? 'dushman snaryadlari'
+    : w.targetsGround && w.targetsAir ? 'quruqlik + havo' : w.targetsAir ? 'faqat havo' : 'faqat quruqlik';
   const range = w.minRange ? `${fmt1(w.minRange / 1000)}–${fmt1(w.range / 1000)}` : fmt1(w.range / 1000);
   const dps = (w.damage * TICKS_PER_SEC) / Math.max(1, w.cooldown);
   const vb = w.vsBuilding ?? 100;
@@ -63,7 +65,9 @@ export class Tooltip {
       if (d.desc) r.append(h('p', { class: 'tt-desc' }, d.desc));
       const from = d.upgradeFrom ? getDef(d.upgradeFrom) : null;
       if (from) r.append(h('p', { class: 'tt-desc tt-up' }, `${from.name} joyida yangilanadi (bino yo'qolmaydi).`));
-      if (d.weapon) {
+      if (d.weapon && d.category === 'missile') {
+        r.append(row('Zarba', fmtNum(d.weapon.damage), 'mono'), row('Portlash', `${fmt1(d.weapon.splash / 1000)} tile`, 'mono'));
+      } else if (d.weapon) {
         const w = weaponSummary(d.weapon);
         r.append(row('Nishon', w.targets), row('Masofa', w.range, 'mono'), row('DPS', w.dps, 'mono'));
         if (w.vsBuilding) r.append(row('Binolarga', w.vsBuilding, 'mono'));
@@ -79,6 +83,8 @@ export class Tooltip {
         const delta = from && d.armor > from.armor ? ` (+${d.armor - from.armor})` : '';
         r.append(row('Zirh', `${d.armor}${delta}`, 'mono'));
       }
+      if (d.capacity > 0) r.append(row("Sig'im", `${d.capacity} o'rin`, 'mono'));
+      if (d.stockMax > 0) r.append(row('Zaxira', `${d.stockMax} raketa`, 'mono'));
       if (d.speed > 0) r.append(row('Tezlik', `${fmt1((d.speed * TICKS_PER_SEC) / 1000)} tile/s`, 'mono'));
       if (opts.locked && d.requires)
         r.append(h('div', { class: 'tt-lock' }, h('span', { class: 'tt-lock-ic', html: UI_EXTRA_ICONS.lock }), h('span', null, `Talab: ${getDef(d.requires).name}`)));

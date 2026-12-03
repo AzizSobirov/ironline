@@ -7,7 +7,7 @@
 //   6. jang (snaryadlar, otish)   7. harakat + itarish   8. o'limlar   9. g'alaba
 
 import { AiController } from './ai';
-import { DEFS, armorDamage, type EntityDef, type MoveType, type WeaponDef } from './defs';
+import { DEFS, armorDamage, cargoSize, type EntityDef, type MoveType, type WeaponDef } from './defs';
 import { SpatialGrid } from './grid';
 import { GameMap } from './map';
 import { Hasher, Rng, TILE, dist, idiv } from './math';
@@ -76,8 +76,10 @@ const REGEN_PERMILLE = 5;
 const UNIT_GAP = 120;
 
 const ORDER_CODE: Record<Order['type'], number> = {
-  idle: 0, move: 1, attackMove: 2, attack: 3, build: 4, repair: 5, guard: 6, patrol: 7,
+  idle: 0, move: 1, attackMove: 2, attack: 3, build: 4, repair: 5, guard: 6, patrol: 7, board: 8, unload: 9,
 };
+/** Birlik transportga shu masofada (radiuslar yig'indisiga qo'shimcha) chiqadi. */
+const BOARD_RANGE = 1500;
 const DEF_CODE: Record<string, number> = {};
 Object.keys(DEFS).forEach((k, i) => (DEF_CODE[k] = i + 1));
 
@@ -118,6 +120,8 @@ export interface SimEntity extends Entity {
   /** Oxirgi tikdagi siljish (milli-tile/tik): snaryadlar oldindan mo'ljal olishi uchun. */
   vx: number;
   vy: number;
+  /** Transport yuki (sahnadan olingan birliklar). */
+  cargo: SimEntity[];
 }
 
 /** Ichki snaryad: binolarga zarar ko'paytiruvchisi bilan (render e'tiborsiz qoldiradi). */
@@ -176,6 +180,9 @@ export class World implements WorldView {
   private spotCache = new Map<number, boolean>();
   private spotTick = -1;
   private aiErrorLogged = false;
+  /** Shu tik transportga chiqadigan birliklar va yukini tushiradigan transportlar (xulq-atvordan keyin). */
+  private pendingBoard: Array<[SimEntity, SimEntity]> = [];
+  private pendingUnload: SimEntity[] = [];
 
   // keshlar (sim holatidan hosila; hash'ga kirmaydi)
   private dirty = true;
@@ -338,6 +345,12 @@ export class World implements WorldView {
       h.add(e.orderQueue.length);
       h.add(e.targetId);
       h.add(e.queue.length);
+      h.add(e.ammo);
+      h.add(e.cargo.length);
+      for (const c of e.cargo) {
+        h.add(c.id);
+        h.add(c.hp);
+      }
       if (e.queue.length) {
         h.add(e.queue[0].progress);
         h.add(e.queue[0].paid);
@@ -350,6 +363,7 @@ export class World implements WorldView {
       h.add(p.y);
       h.add(p.targetId);
       h.add(p.damage);
+      h.add(p.hp);
     }
     return h.digest();
   }
@@ -377,6 +391,7 @@ export class World implements WorldView {
     this.rebuildGrid();
     this.production();
     this.behavior();
+    this.transfers();
     this.combat();
     this.healing();
     this.movement();
@@ -530,6 +545,8 @@ export class World implements WorldView {
       vx: 0,
       vy: 0,
       barrel: 0,
+      ammo: 0,
+      cargo: [],
     };
   }
 
@@ -623,7 +640,7 @@ export class World implements WorldView {
           const m = cc[e.team];
           for (let d: EntityDef | undefined = e.d; d; d = d.upgradeFrom ? DEFS[d.upgradeFrom] : undefined) m.set(d.id, (m.get(d.id) ?? 0) + 1);
         }
-      } else uc[e.team]++;
+      } else uc[e.team] += 1 + e.cargo.length;
     }
     this.incomeCache = inc;
     this.unitCountCache = uc;
@@ -779,6 +796,8 @@ export class World implements WorldView {
             let best: SimEntity | null = null;
             for (const f of facs) {
               if (upgrade && hasUpgrade(f)) continue;
+              // raketa: tayyor + navbatdagi zaxira sig'imidan oshmaydi (aks holda navbat abadiy kutib qoladi)
+              if (d.category === 'missile' && f.ammo + f.queue.length >= f.d.stockMax) continue;
               if (!best || f.queue.length < best.queue.length) best = f;
             }
             if (!best || best.queue.length >= MAX_QUEUE) break;
@@ -819,6 +838,31 @@ export class World implements WorldView {
       case 'selfDestruct':
         for (const e of this.own(team, c.ids)) e.hp = 0;
         return;
+      case 'board': {
+        const t = this.entityById(c.targetId);
+        if (!t || t.hp <= 0 || t.team !== team || t.d.capacity <= 0) return;
+        for (const e of this.own(team, c.ids)) {
+          if (e.building || e.id === t.id || cargoSize(e.d) <= 0) continue;
+          this.issue(e, { type: 'board', targetId: t.id }, !!c.queued);
+        }
+        return;
+      }
+      case 'unload': {
+        const x = clamp(c.x | 0, 0, this.map.w * TILE - 1);
+        const y = clamp(c.y | 0, 0, this.map.h * TILE - 1);
+        for (const e of this.own(team, c.ids)) {
+          if (e.building || e.d.capacity <= 0) continue;
+          this.issue(e, { type: 'unload', x, y }, !!c.queued);
+        }
+        return;
+      }
+      case 'launch': {
+        const x = clamp(c.x | 0, 0, this.map.w * TILE - 1);
+        const y = clamp(c.y | 0, 0, this.map.h * TILE - 1);
+        const silo = this.own(team, c.ids).find((f) => f.building && this.complete(f) && f.ammo > 0);
+        if (silo) this.launchNuke(silo, x, y);
+        return;
+      }
     }
   }
 
@@ -832,34 +876,62 @@ export class World implements WorldView {
   }
 
   /** Guruh harakati uchun formatsiya joylari: (tx,ty) atrofida spiral, har birlik o'z harakat turi bo'yicha. */
+  /**
+   * Guruh uchun maqsad atrofida bo'sh tile'lar. Boshqa birliklar band qilgan joylar (turganlar — hozirgi
+   * tile'i, yo'ldagilar — maqsad tile'i) o'tkazib yuboriladi, aks holda yangi kelganlar ularning ustiga
+   * yig'ilib, itarish (separation) olomonni doimiy qimirlatib turardi. Katta birlik (diametri > 1 tile)
+   * atrofidagi 3x3 ni egallaydi.
+   */
   private assignSlots(units: SimEntity[], tx: number, ty: number): Slot[] {
     const m = this.map;
     tx = clamp(tx, 0, m.w - 1);
     ty = clamp(ty, 0, m.h - 1);
     const takenGround = new Set<number>();
     const takenAir = new Set<number>();
-    const out: Slot[] = [];
+    const big = (u: SimEntity): boolean => u.d.radius > 550;
+    const mark = (taken: Set<number>, x: number, y: number, r: number): void => {
+      for (let yy = y - r; yy <= y + r; yy++)
+        for (let xx = x - r; xx <= x + r; xx++) if (m.inBounds(xx, yy)) taken.add(yy * m.w + xx);
+    };
+    // maqsad atrofidagi (maxR+1) boshqa birliklar
     const maxR = 15;
+    const mine = new Set<number>();
+    for (const u of units) mine.add(u.id);
+    for (const o of this.entities) {
+      if (o.building || o.hp <= 0 || mine.has(o.id)) continue;
+      const ox = tileOf(o.hasGoal ? o.gx : o.x);
+      const oy = tileOf(o.hasGoal ? o.gy : o.y);
+      if (Math.abs(ox - tx) > maxR + 1 || Math.abs(oy - ty) > maxR + 1) continue;
+      mark(o.air ? takenAir : takenGround, ox, oy, big(o) ? 1 : 0);
+    }
+    const out: Slot[] = [];
     for (const u of units) {
       const taken = u.air ? takenAir : takenGround;
+      const fp = big(u) ? 1 : 0;
+      const free = (x: number, y: number): boolean => {
+        for (let yy = y - fp; yy <= y + fp; yy++)
+          for (let xx = x - fp; xx <= x + fp; xx++) {
+            if (!m.inBounds(xx, yy)) return false;
+            const i = yy * m.w + xx;
+            if (taken.has(i)) return false;
+            // katta birlik uchun qo'shni tile'lar ham o'tish mumkin bo'lsin
+            if (!m.passableIdx(u.d.move, i)) return false;
+          }
+        return true;
+      };
       let found: Slot | null = null;
       for (let r = 0; r <= maxR && !found; r++) {
         for (let dy = -r; dy <= r && !found; dy++) {
           for (let dx = -r; dx <= r; dx++) {
             if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
-            const x = tx + dx;
-            const y = ty + dy;
-            if (!m.inBounds(x, y)) continue;
-            const i = y * m.w + x;
-            if (taken.has(i)) continue;
-            if (!m.passableIdx(u.d.move, i)) continue;
-            found = { tx: x, ty: y };
+            if (!free(tx + dx, ty + dy)) continue;
+            found = { tx: tx + dx, ty: ty + dy };
             break;
           }
         }
       }
       if (!found) found = { tx: tileOf(u.x), ty: tileOf(u.y) };
-      taken.add(found.ty * m.w + found.tx);
+      mark(taken, found.tx, found.ty, fp);
       out.push(found);
     }
     return out;
@@ -933,8 +1005,11 @@ export class World implements WorldView {
       case 'attack':
         e.targetId = o.targetId;
         break;
+      case 'unload':
+        this.setGoal(e, o.x, o.y);
+        break;
       default:
-        break; // build/repair/guard — maqsad xulq-atvorda hisoblanadi
+        break; // build/repair/guard/board — maqsad xulq-atvorda hisoblanadi
     }
   }
 
@@ -1008,6 +1083,13 @@ export class World implements WorldView {
         this.upgradeBuilding(f, d);
         continue;
       }
+      if (d.category === 'missile') {
+        if (f.ammo >= f.d.stockMax) continue; // zaxira to'la — kutadi
+        f.ammo++;
+        f.queue.shift();
+        this.ev.push({ type: 'produced', id: f.id, team: f.team, defId: d.id });
+        continue;
+      }
       if (this.unitCount(f.team) >= this.unitCap) continue; // limitda — kutadi
       const spot = this.spawnSpot(f, d.move);
       if (!spot) continue;
@@ -1019,7 +1101,13 @@ export class World implements WorldView {
       u.fy = 1;
       f.queue.shift();
       this.ev.push({ type: 'produced', id: u.id, team: u.team, defId: u.defId });
-      if (f.rally) this.issue(u, { type: 'move', x: f.rally.x, y: f.rally.y }, false);
+      if (f.rally) {
+        // yig'ilish nuqtasi atrofidagi bo'sh joy (hammasi bitta nuqtaga yig'ilmasin)
+        const [slot] = this.assignSlots([u], tileOf(f.rally.x), tileOf(f.rally.y));
+        const x = slot.tx * TILE + 500;
+        const y = slot.ty * TILE + 500;
+        this.issue(u, { type: 'move', x, y, cx: f.rally.x, cy: f.rally.y }, false);
+      }
     }
   }
 
@@ -1071,6 +1159,12 @@ export class World implements WorldView {
           break;
         case 'guard':
           this.guardBehavior(e);
+          break;
+        case 'board':
+          this.boardBehavior(e);
+          break;
+        case 'unload':
+          if (!e.hasGoal) this.pendingUnload.push(e);
           break;
       }
     }
@@ -1554,12 +1648,20 @@ export class World implements WorldView {
     this.updateProjectiles();
     const es = this.entities;
     const n = es.length;
+    let shotDown = false;
     for (let k = 0; k < n; k++) {
       const e = es[k];
       const w = e.d.weapon;
       if (!w || e.hp <= 0) continue;
       if (e.building && !this.complete(e)) continue;
       if (e.cd > 0) e.cd--;
+      if (w.intercept) {
+        if (e.cd === 0 && e.stance !== 'passive' && this.interceptShot(e, w)) {
+          e.cd = w.cooldown;
+          shotDown = true;
+        }
+        continue;
+      }
       if (e.cd > 0 || !e.targetId) continue;
       const t = this.entityById(e.targetId);
       if (!t || !this.validTarget(e, w, t)) {
@@ -1570,6 +1672,216 @@ export class World implements WorldView {
       this.fire(e, w, t);
       e.cd = w.cooldown;
     }
+    if (shotDown) {
+      const ps = this.projectiles;
+      let wi = 0;
+      for (const p of ps) if (p.hp > 0) ps[wi++] = p;
+      ps.length = wi;
+    }
+  }
+
+  /**
+   * Lazer qalqon: masofadagi, o'z hududiga (qalqon masofasi + portlash radiusi) tushadigan dushman
+   * snaryadlaridan biriga otadi (atom raketa birinchi, keyin eng yaqini).
+   * Bir zumda: snaryad joni kamayadi, 0 ga tushsa — havoda portlaydi (zararsiz). true = otdi.
+   */
+  private interceptShot(e: SimEntity, w: WeaponDef): boolean {
+    let best: SimProjectile | null = null;
+    let bestD = 0;
+    const r = w.range + e.d.radius;
+    for (const p of this.projectiles) {
+      if (p.hp <= 0 || !this.isEnemy(e.team, p.team)) continue;
+      if (p.kind === 'flame' || p.kind === 'laser' || p.kind === 'bullet') continue;
+      const dx = p.x - e.x;
+      const dy = p.y - e.y;
+      if (dx > r || -dx > r || dy > r || -dy > r) continue;
+      const d = dist(e.x, e.y, p.x, p.y);
+      if (d > r) continue;
+      // faqat o'z hududiga tushadigan snaryadlar (ustidan uchib o'tayotganlar — boshqalarning ishi)
+      const reach = w.range + p.splash + 1500;
+      const ex = p.tx - e.x;
+      const ey = p.ty - e.y;
+      if (ex > reach || -ex > reach || ey > reach || -ey > reach || dist(e.x, e.y, p.tx, p.ty) > reach) continue;
+      const nuke = p.kind === 'nuke';
+      const bestNuke = !!best && best.kind === 'nuke';
+      if (best && (bestNuke && !nuke || (bestNuke === nuke && d >= bestD))) continue;
+      best = p;
+      bestD = d;
+    }
+    if (!best) return false;
+    e.fx = best.x - e.x;
+    e.fy = best.y - e.y;
+    this.ev.push({ type: 'shot', team: e.team, kind: 'laser', x1: e.x, y1: e.y, x2: best.x, y2: best.y, src: e.id });
+    best.hp -= w.damage;
+    if (best.hp <= 0) {
+      best.hp = 0;
+      this.ev.push({ type: 'intercept', team: e.team, x: best.x, y: best.y, kind: best.kind });
+    }
+    return true;
+  }
+
+  /** Atom raketa: stansiyadan nishonga sekin uchadi; lazer qalqonlar urib tushirishi mumkin. */
+  private launchNuke(silo: SimEntity, x: number, y: number): void {
+    const d = DEFS.nuke;
+    const w = d.weapon!;
+    silo.ammo--;
+    silo.fx = x - silo.x;
+    silo.fy = y - silo.y;
+    this.projectiles.push({
+      id: this.nextProjId++,
+      team: silo.team,
+      kind: 'nuke',
+      x: silo.x,
+      y: silo.y,
+      px: silo.x,
+      py: silo.y,
+      tx: x,
+      ty: y,
+      targetId: 0,
+      damage: w.damage,
+      splash: w.splash,
+      speed: w.speed,
+      hitsAir: true,
+      hitsGround: true,
+      hp: d.hp,
+      bld: 100,
+      src: silo.id,
+    });
+    this.ev.push({ type: 'nukeLaunch', team: silo.team, x, y, sx: silo.x, sy: silo.y });
+  }
+
+  // =================================================================== transport
+
+  /** Yer birligi: transportga yaqinlashadi; yetib kelsa — shu tikning oxirida ichiga chiqadi. */
+  private boardBehavior(e: SimEntity): void {
+    if (e.order.type !== 'board') return;
+    const t = this.entityById(e.order.targetId);
+    if (!t || t.hp <= 0 || t.team !== e.team || this.cargoFree(t) < cargoSize(e.d)) {
+      this.nextOrder(e);
+      return;
+    }
+    e.targetId = 0;
+    const d = dist(e.x, e.y, t.x, t.y);
+    if (d <= t.d.radius + e.d.radius + BOARD_RANGE) {
+      if (e.hasGoal) this.clearGoal(e);
+      this.pendingBoard.push([e, t]);
+      return;
+    }
+    this.chase(e, t.x, t.y);
+  }
+
+  private cargoFree(t: SimEntity): number {
+    let used = 0;
+    for (const c of t.cargo) used += cargoSize(c.d);
+    return t.d.capacity - used;
+  }
+
+  /** Transportga chiqish va yuk tushirish (sahnadagi ro'yxat xulq-atvor siklidan keyin o'zgaradi). */
+  private transfers(): void {
+    const changed = this.pendingBoard.length > 0 || this.pendingUnload.length > 0;
+    if (!changed) return;
+    this.transfersInner();
+    // ro'yxat o'zgargan bo'lishi mumkin — panjara indekslari eskiradi (jang va davolash shu tikda uni ishlatadi)
+    this.rebuildGrid();
+  }
+
+  private transfersInner(): void {
+    if (this.pendingBoard.length) {
+      const gone = new Set<number>();
+      for (const [e, t] of this.pendingBoard) {
+        if (e.hp <= 0 || t.hp <= 0 || gone.has(e.id)) continue;
+        if (this.cargoFree(t) < cargoSize(e.d)) {
+          this.nextOrder(e);
+          continue;
+        }
+        gone.add(e.id);
+        this.clearGoal(e);
+        e.order = { type: 'idle' };
+        e.orderQueue = [];
+        e.targetId = 0;
+        e.vx = e.vy = 0;
+        t.cargo.push(e);
+        this.ev.push({ type: 'cargo', team: t.team, transportId: t.id });
+      }
+      this.pendingBoard.length = 0;
+      if (gone.size) {
+        const es = this.entities;
+        let wi = 0;
+        for (const e of es) if (!gone.has(e.id)) es[wi++] = e;
+        es.length = wi;
+        this.dropRefs(gone);
+        this.dirty = true;
+      }
+    }
+    if (this.pendingUnload.length) {
+      for (const t of this.pendingUnload) {
+        if (t.hp <= 0) continue;
+        this.unloadAll(t);
+        this.nextOrder(t);
+      }
+      this.pendingUnload.length = 0;
+    }
+  }
+
+  /** Yukni transport atrofidagi bo'sh tile'larga tushirish (joy topilmaganlar ichida qoladi). */
+  private unloadAll(t: SimEntity): void {
+    if (!t.cargo.length) return;
+    const m = this.map;
+    const ctx = tileOf(t.x);
+    const cty = tileOf(t.y);
+    const taken = new Set<number>();
+    for (const o of this.entities) if (!o.building && !o.air && o.hp > 0) taken.add(tileOf(o.y) * m.w + tileOf(o.x));
+    const left: SimEntity[] = [];
+    let out = 0;
+    for (const u of t.cargo) {
+      let spot = -1;
+      for (let r = 0; r <= 6 && spot < 0; r++) {
+        for (let dy = -r; dy <= r && spot < 0; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+            const x = ctx + dx;
+            const y = cty + dy;
+            if (!m.inBounds(x, y)) continue;
+            const i = y * m.w + x;
+            if (taken.has(i) || !m.passableIdx(u.d.move, i)) continue;
+            spot = i;
+            break;
+          }
+        }
+      }
+      if (spot < 0) {
+        left.push(u);
+        continue;
+      }
+      taken.add(spot);
+      u.x = u.px = (spot % m.w) * TILE + 500;
+      u.y = u.py = Math.floor(spot / m.w) * TILE + 500;
+      u.homeX = u.x;
+      u.homeY = u.y;
+      u.order = { type: 'idle' };
+      u.arrived = false;
+      u.hasGoal = false;
+      u.path = [];
+      this.insertEntity(u);
+      out++;
+    }
+    t.cargo = left;
+    if (out) {
+      this.dirty = true;
+      this.ev.push({ type: 'cargo', team: t.team, transportId: t.id });
+    }
+  }
+
+  /** Ob'ektni id tartibini saqlab ro'yxatga qaytarish. */
+  private insertEntity(u: SimEntity): void {
+    const es = this.entities;
+    let i = es.length;
+    es.push(u);
+    while (i > 0 && es[i - 1].id > u.id) {
+      es[i] = es[i - 1];
+      i--;
+    }
+    es[i] = u;
   }
 
   private fire(e: SimEntity, w: WeaponDef, t: SimEntity): void {
@@ -1624,6 +1936,7 @@ export class World implements WorldView {
       speed: w.speed,
       hitsAir: w.targetsAir,
       hitsGround: w.targetsGround,
+      hp: 1,
       bld,
       src: e.id,
     });
@@ -2019,6 +2332,9 @@ export class World implements WorldView {
 
   private nudge(u: SimEntity, dx: number, dy: number): void {
     if (dx === 0 && dy === 0) return;
+    // bo'sh turgan birlikni itarishsa — yangi joyi uyi bo'ladi (aks holda uyiga qaytib, yana itarilib,
+    // olomon to'xtovsiz qimirlab turardi)
+    const settle = !u.hasGoal && !u.targetId && u.order.type === 'idle';
     const maxX = this.map.w * TILE - 1;
     const maxY = this.map.h * TILE - 1;
     const nx = clamp(u.x + dx, 0, maxX);
@@ -2028,6 +2344,10 @@ export class World implements WorldView {
       u.y = ny;
     } else if (this.canStand(u, nx, u.y)) u.x = nx;
     else if (this.canStand(u, u.x, ny)) u.y = ny;
+    if (settle) {
+      u.homeX = u.x;
+      u.homeY = u.y;
+    }
   }
 
   // =================================================================== o'limlar
@@ -2039,6 +2359,12 @@ export class World implements WorldView {
       if (e.hp > 0) continue;
       anyDead = true;
       this.ev.push({ type: 'death', x: e.x, y: e.y, team: e.team, defId: e.defId, building: e.building });
+      // urib tushirilgan transport yuki ham halok bo'ladi
+      for (const c of e.cargo) {
+        c.hp = 0;
+        this.ev.push({ type: 'death', x: e.x, y: e.y, team: c.team, defId: c.defId, building: false });
+      }
+      e.cargo = [];
       if (e.building) {
         const m = this.map;
         const s = e.d.size;
@@ -2062,10 +2388,14 @@ export class World implements WorldView {
       else dead.add(e.id);
     }
     es.length = wi;
+    this.dropRefs(dead);
+  }
 
-    // havolalarni tozalash
+  /** Sahnadan ketgan (o'lgan yoki transportga chiqqan) ob'ektlarga havolalarni tozalash. */
+  private dropRefs(dead: Set<number>): void {
+    const es = this.entities;
     const refDead = (o: Order): boolean =>
-      ((o.type === 'attack' || o.type === 'repair' || o.type === 'guard') && dead.has(o.targetId)) ||
+      ((o.type === 'attack' || o.type === 'repair' || o.type === 'guard' || o.type === 'board') && dead.has(o.targetId)) ||
       (o.type === 'build' && o.siteId !== 0 && dead.has(o.siteId));
     for (const e of es) {
       if (e.lastAttackerId && dead.has(e.lastAttackerId)) e.lastAttackerId = 0;
@@ -2086,8 +2416,13 @@ export class World implements WorldView {
 
   private checkVictory(): void {
     if (this.sandbox) return;
+    // Jamoa tirik: kamida bitta quruvchi (transport ichida ham) yoki quruvchi chiqara oladigan tayyor bino bor
     const hasCmd: boolean[] = [];
-    for (const e of this.entities) if (e.building && e.d.isCommander && e.hp > 0) hasCmd[e.team] = true;
+    for (const e of this.entities) {
+      if (e.hp <= 0) continue;
+      if (e.building ? this.complete(e) && e.d.builds.includes('builder') : e.d.buildPower > 0) hasCmd[e.team] = true;
+      else for (const c of e.cargo) if (c.d.buildPower > 0) hasCmd[e.team] = true;
+    }
     const defeatedNow: number[] = [];
     for (const p of this.players) {
       if (!p.alive || hasCmd[p.team]) continue;

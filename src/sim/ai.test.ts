@@ -81,11 +81,12 @@ describe('AI vs AI', () => {
   }, 120000);
 
   it("hard normal'ni ko'pincha yengadi", () => {
+    // har AI tasodifiy xarakter oladi (uslub, vaqtlar) — kuchsizroq daraja ba'zan yutishi mumkin
     const seeds = [1, 2, 3, 4, 5, 6];
     const s = series(seeds, 'hard', 'normal');
     expect(s.ended).toBeGreaterThanOrEqual(seeds.length - 2);
     expect(s.strongWins).toBeGreaterThan(s.weakWins);
-    expect(s.strongWins).toBeGreaterThanOrEqual(seeds.length - 1);
+    expect(s.strongWins).toBeGreaterThanOrEqual(seeds.length - 2);
   }, 120000);
 
   it("easy harakatsiz o'yinchiga 8 daqiqadan oldin hujum qilmaydi; hard ekstraktorlarni T2 ga yangilaydi va ta'mirlash maskani quradi", () => {
@@ -126,8 +127,9 @@ describe('AI vs AI', () => {
     expect(w.winner).toBeGreaterThanOrEqual(0);
     const t3OrHq = [...ups].filter((id) => id.endsWith('_t3') || id.startsWith('hq_'));
     expect(t3OrHq.length).toBeGreaterThanOrEqual(1);
-    expect(ups.has('factory_land_t2')).toBe(true);
-    expect(produced.has('flame_tank') || produced.has('laser_tank')).toBe(true);
+    // xarakterga qarab: T2 zavod birliklari yoki havo/texnologiya (yangi birliklar)
+    const fancy = ['flame_tank', 'laser_tank', 'pd_tank', 'missile_tank', 'mammoth', 'drone', 'transport', 'gunship', 'titan'];
+    expect(fancy.some((id) => produced.has(id))).toBe(true);
   }, 120000);
 
   it("hard easy'ni yengadi", () => {
@@ -135,4 +137,46 @@ describe('AI vs AI', () => {
     const s = series(seeds, 'hard', 'easy');
     expect(s.strongWins).toBe(seeds.length);
   }, 120000);
+});
+
+describe('AI xarakterlari', () => {
+  it("bir o'yindagi AI'lar har xil uslub oladi (seed'ga bog'liq, deterministik)", () => {
+    let distinct = 0;
+    const all = new Set<string>();
+    for (let seed = 1; seed <= 20; seed++) {
+      const w = World.create({ seed, players: [0, 1, 2, 3].map((team) => ({ team, ai: 'hard' as const })), startCredits: 2000 });
+      const styles = [0, 1, 2, 3].map((t) => (w as unknown as { ais: Array<{ persona: { style: string } }> }).ais[t].persona.style);
+      for (const st of styles) all.add(st);
+      if (new Set(styles).size >= 3) distinct++;
+      // determinizm: xuddi shu seed — xuddi shu uslublar
+      const w2 = World.create({ seed, players: [0, 1, 2, 3].map((team) => ({ team, ai: 'hard' as const })), startCredits: 2000 });
+      const styles2 = [0, 1, 2, 3].map((t) => (w2 as unknown as { ais: Array<{ persona: { style: string } }> }).ais[t].persona.style);
+      expect(styles2).toEqual(styles);
+    }
+    expect(distinct).toBeGreaterThanOrEqual(12);
+    expect(all.size).toBeGreaterThanOrEqual(7);
+  });
+
+  it('AI yangi birliklar va binolarni ishlatadi (dron, lazer qalqon, transport, atom)', () => {
+    const produced = new Set<string>();
+    const built = new Set<string>();
+    let launches = 0;
+    let boarded = 0;
+    for (const seed of [11, 12]) {
+      const w = World.create({ seed, players: [0, 1, 2, 3].map((team) => ({ team, ai: 'hard' as const })), startCredits: 2000, mapW: 100, mapH: 80 });
+      while (w.winner < 0 && w.tick < 30000) {
+        for (const e of w.step([])) {
+          if (e.type === 'produced') produced.add(e.defId);
+          else if (e.type === 'built') built.add(e.defId);
+          else if (e.type === 'nukeLaunch') launches++;
+          else if (e.type === 'cargo') boarded++;
+        }
+      }
+    }
+    expect(produced.has('drone')).toBe(true);
+    expect(produced.has('pd_tank')).toBe(true);
+    expect(built.has('laser_turret')).toBe(true);
+    expect(built.has('nuke_silo') || produced.has('transport')).toBe(true);
+    expect(launches + boarded).toBeGreaterThan(0);
+  }, 300000);
 });

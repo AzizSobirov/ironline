@@ -442,6 +442,16 @@ export class GameAudio {
           if (e.team === localTeam) this.defeat();
           else this.cueEnemyDestroyed();
           break;
+        case 'nukeLaunch':
+          this.cueNukeLaunch(e.team === localTeam);
+          break;
+        case 'intercept': {
+          if (e.kind === 'nuke') {
+            const sp = this.spatial(cam, e.x, e.y);
+            if (sp && this.rateOk('boom')) this.explosion(1, sp, true);
+          }
+          break;
+        }
       }
     }
   }
@@ -506,6 +516,13 @@ export class GameAudio {
       this.noise('sfx', sp.pan, { dur: 0.035, gain: 0.1 * sp.gain, filter: 'bandpass', f0: this.mf(this.jitter(1600, 0.2), sp), q: 1.5 });
       return;
     }
+    if (splash >= 4000) {
+      // atom portlashi: uzoqdan ham eshitiladi, uzun gumburlash
+      this.explosion(1, { ...sp, gain: Math.max(sp.gain, 0.8) }, true);
+      this.tone('sfx', sp.pan, { type: 'sine', f0: 70, f1: 24, dur: 2.6, gain: 0.7 });
+      this.noise('sfx', sp.pan, { buf: this.brown ?? undefined, dur: 3, gain: 0.5, attack: 0.05, filter: 'lowpass', f0: 600, f1: 80, q: 0.7 });
+      return;
+    }
     const size = clamp01(splash / 1400);
     if (!this.rateOk('boom')) return;
     this.explosion(size, sp, size > 0.6);
@@ -562,6 +579,18 @@ export class GameAudio {
   private cueProduced(): void {
     if (!this.cooldownOk('produced', 250) || !this.uiReady(0.12)) return;
     this.tone('ui', 0, { type: 'sine', f0: 520, f1: 780, dur: 0.09, gain: 0.1, attack: 0.004 });
+  }
+
+  /** Atom raketa uchirildi: o'zimizniki — past signal, dushmanniki — uzun sirena. */
+  private cueNukeLaunch(own: boolean): void {
+    if (!this.uiReady(0.8)) return;
+    if (own) {
+      this.tone('ui', 0, { type: 'sawtooth', f0: 180, f1: 520, dur: 1.2, gain: 0.1, lp: 1400 });
+      return;
+    }
+    for (let i = 0; i < 3; i++) {
+      this.tone('ui', 0, { type: 'sawtooth', f0: 380, f1: 760, dur: 0.6, gain: 0.11, delay: i * 0.65, lp: 2000 });
+    }
   }
 
   private cueUnderAttack(): void {

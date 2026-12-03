@@ -388,11 +388,15 @@ describe('jang', () => {
     expect(w.entityById(aa.id)).toBeDefined();
   });
 
-  it("HQ yo'qolsa o'yinchi yutqazadi, g'olib aniqlanadi", () => {
+  it("quruvchi va quruvchi chiqaradigan bino qolmasa o'yinchi yutqazadi, g'olib aniqlanadi", () => {
     const w = World.create(setup(24));
     const hq1 = idsOf(w, 1, 'hq')[0];
     expect(w.winner).toBe(-1);
-    const ev = w.step([{ team: 1, cmd: { type: 'selfDestruct', ids: [hq1] } }]);
+    // faqat shtab yo'qolsa — quruvchilar bor, o'yin davom etadi
+    let ev = w.step([{ team: 1, cmd: { type: 'selfDestruct', ids: [hq1] } }]);
+    expect(ev.some((e) => e.type === 'playerDefeated')).toBe(false);
+    expect(w.winner).toBe(-1);
+    ev = w.step([{ team: 1, cmd: { type: 'selfDestruct', ids: idsOf(w, 1, 'builder') } }]);
     expect(ev.some((e) => e.type === 'playerDefeated' && e.team === 1)).toBe(true);
     expect(w.winner).toBe(0);
     expect(w.players[1].alive).toBe(false);
@@ -400,7 +404,7 @@ describe('jang', () => {
     expect(idsOf(w, 0).length).toBe(5);
   });
 
-  it('HQ jangda vayron qilinsa ham g\'alaba', () => {
+  it('bazani jangda vayron qilsa ham g\'alaba', () => {
     const w = World.create(setup(25));
     const hq1 = w.entityById(idsOf(w, 1, 'hq')[0])!;
     // dushman HQ yoniga kuchli guruh
@@ -765,9 +769,9 @@ describe('sinov maydoni (sandbox)', () => {
     expect(w.players[1].ai).toBeNull();
   });
 
-  it("oddiy o'yinda shtabsiz jamoa baribir yutqazadi", () => {
+  it("oddiy o'yinda shtab va quruvchilarsiz jamoa baribir yutqazadi", () => {
     const w = World.create({ seed: 51419, players: [{ team: 0, ai: null }, { team: 1, ai: null }], startCredits: 1000 });
-    w.sandboxRemove(w.entities.filter((e) => e.defId === 'hq' && e.team === 1).map((e) => e.id));
+    w.sandboxRemove(w.entities.filter((e) => (e.defId === 'hq' || e.defId === 'builder') && e.team === 1).map((e) => e.id));
     w.step([]);
     expect(w.winner).toBe(0);
   });

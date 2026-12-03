@@ -606,7 +606,7 @@ async function main(): Promise<void> {
     if (changed) {
       hud.markDirty();
       if (ctrl.mode.kind === 'place' && ctrl.selBuilders().length === 0) ctrl.cancelMode();
-      if (ctrl.mode.kind === 'target' && ctrl.selUnits().length === 0) ctrl.cancelMode();
+      if (ctrl.mode.kind === 'target' && (ctrl.mode.cmd === 'launch' ? ctrl.selSilos().length === 0 : ctrl.selUnits().length === 0)) ctrl.cancelMode();
     }
   }
 

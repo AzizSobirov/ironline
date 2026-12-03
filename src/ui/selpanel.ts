@@ -1,6 +1,6 @@
 // Pastki tanlov paneli: bitta ob'ekt ma'lumoti yoki turlar bo'yicha guruhlar + buyruq tugmalari.
 import type { Entity } from '../sim/types';
-import { getDef } from '../sim/defs';
+import { cargoSize, getDef } from '../sim/defs';
 import type { Controller } from './controller';
 import { LOCAL_TEAM, TEAM_CSS, type GameCtx } from './ctx';
 import { fmtNum, h, setAttr, setClass, setStyle, setText } from './dom';
@@ -39,6 +39,8 @@ export class SelectionPanel {
   private bPatrol: CmdBtn;
   private bGuard: CmdBtn;
   private bDestruct: CmdBtn;
+  private bUnload: CmdBtn;
+  private bLaunch: CmdBtn;
 
   constructor(
     private ctx: GameCtx,
@@ -62,11 +64,13 @@ export class SelectionPanel {
     this.bPatrol = mk(UI_ICONS.patrol, 'Patrul', 'P', () => this.ctrl.beginTarget('patrol'));
     this.bGuard = mk(UI_ICONS.guard, "Qo'riqla", 'G', () => this.ctrl.beginTarget('guard'));
     this.bDestruct = mk(UI_ICONS.destruct, "O'zini portlat", 'Del', () => this.ctrl.selfDestruct(), 'cmd-danger');
+    this.bUnload = mk(UI_ICONS.unload, 'Tushirish', 'U', () => this.ctrl.beginTarget('unload'));
+    this.bLaunch = mk(UI_ICONS.launch, 'Uchirish', 'L', () => this.ctrl.beginTarget('launch'), 'cmd-danger');
 
     this.cmds = h(
       'div',
       { class: 'sp-cmds', role: 'toolbar', 'aria-label': 'Buyruqlar' },
-      h('div', { class: 'cmd-grid' }, this.bAttack.el, this.bStop.el, this.bPatrol.el, this.bGuard.el, this.bDestruct.el),
+      h('div', { class: 'cmd-grid' }, this.bAttack.el, this.bStop.el, this.bPatrol.el, this.bGuard.el, this.bUnload.el, this.bLaunch.el, this.bDestruct.el),
     );
     this.root = h('section', { class: 'selpanel', 'aria-label': 'Tanlov', hidden: true }, this.info, this.cmds);
   }
@@ -235,6 +239,12 @@ export class SelectionPanel {
         const q = e.queue[0];
         s = `Yaxshilanmoqda ${Math.floor((q.progress / Math.max(1, getDef(q.defId).buildTime)) * 100)}%`;
       } else if (e.queue.length) s = `Navbatda: ${e.queue.length}`;
+      if (d.stockMax > 0 && w.isComplete(e)) s = `Raketa: ${e.ammo}/${d.stockMax}${s ? ` · ${s}` : ''}`;
+      if (d.capacity > 0) {
+        let used = 0;
+        for (const c of e.cargo) used += cargoSize(w.def(c));
+        s = `Yuk: ${used}/${d.capacity}${e.cargo.length ? ` (${e.cargo.length} ta)` : ''}`;
+      }
       setText(this.status, s);
     }
     if (this.queueEl) {
@@ -337,6 +347,14 @@ export class SelectionPanel {
     setClass(this.bAttack.el, 'on', m.kind === 'target' && m.cmd === 'attackMove');
     setClass(this.bPatrol.el, 'on', m.kind === 'target' && m.cmd === 'patrol');
     setClass(this.bGuard.el, 'on', m.kind === 'target' && m.cmd === 'guard');
+    const trs = this.ctrl.selTransports();
+    this.bUnload.el.hidden = trs.length === 0;
+    this.bUnload.el.disabled = !trs.some((t) => t.cargo.length > 0);
+    setClass(this.bUnload.el, 'on', m.kind === 'target' && m.cmd === 'unload');
+    const silos = this.ctrl.selSilos();
+    this.bLaunch.el.hidden = silos.length === 0;
+    this.bLaunch.el.disabled = !silos.some((f) => f.ammo > 0);
+    setClass(this.bLaunch.el, 'on', m.kind === 'target' && m.cmd === 'launch');
     const armed = this.ctrl.destructArmed();
     setClass(this.bDestruct.el, 'armed', armed);
     setText(this.bDestruct.label, armed ? 'Tasdiqlang' : "O'zini portlat");

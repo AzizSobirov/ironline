@@ -246,11 +246,17 @@ export class BuildPanel {
           });
         }
       }
+      // raketa: barcha stansiyalarda zaxira (tayyor + navbat) to'la — yana qo'shib bo'lmaydi
+      const full =
+        spec.kind === 'produce' && d.category === 'missile' && spec.factories.every((f) => f.ammo + f.queue.length >= w.def(f).stockMax);
+      setClass(it.btn, 'full', full);
+      const costEl = it.btn.querySelector('.bp-cost');
+      if (costEl) setText(costEl as HTMLElement, full ? "To'la" : fmtNum(d.cost));
       it.badge.hidden = count === 0;
       setText(it.badge, String(count));
       setStyle(it.sweep, '--p', prog >= 0 ? (Math.round(prog * 100) / 100).toFixed(2) : '0');
       setClass(it.sweep, 'on', prog >= 0);
-      const label = `${d.upgradeFrom ? 'Yaxshilash: ' : ''}${d.name}, ${fmtNum(d.cost)} kredit${count ? `, navbatda ${count}` : ''}${locked && d.requires ? `, talab: ${getDef(d.requires).name}` : ''}`;
+      const label = `${d.upgradeFrom ? 'Yaxshilash: ' : ''}${d.name}, ${fmtNum(d.cost)} kredit${count ? `, navbatda ${count}` : ''}${full ? ", zaxira to'la" : ''}${locked && d.requires ? `, talab: ${getDef(d.requires).name}` : ''}`;
       setAttr(it.btn, 'aria-label', label);
     }
     // Ko'rsatilayotgan maslahatni yangilash (narx yetarliligi o'zgarishi mumkin)
