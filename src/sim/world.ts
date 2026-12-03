@@ -54,6 +54,10 @@ const SPREAD_DIRS: ReadonlyArray<readonly [number, number]> = [
 ];
 const RETARGET_TICKS = 8;
 const MAX_BUILDING_RADIUS = 1500;
+/** Eng katta ko'rish masofasi (milli-tile) — ko'ruvchi qidirish radiusi uchun. */
+const MAX_SIGHT = Math.max(...Object.values(DEFS).map((d) => d.sight));
+/** Qurilayotgan bino ko'rish masofasi: footprint yarmi + shuncha (render/fog.ts SITE_SIGHT_EXTRA bilan bir xil). */
+const SITE_SIGHT_EXTRA = 1500;
 const MAX_UNIT_RADIUS = 800;
 const MAX_QUEUE = 30;
 const MAX_ORDER_QUEUE = 32;
@@ -166,6 +170,10 @@ export class World implements WorldView {
   private lastUnderAttack: number[] = [];
   private ev: SimEvent[] = [];
   private scratch: number[] = [];
+  private spotScratch: number[] = [];
+  /** Ko'ruvchi keshi: (nishon id, jamoa) -> ko'rinadimi; har tikda tozalanadi. */
+  private spotCache = new Map<number, boolean>();
+  private spotTick = -1;
   private aiErrorLogged = false;
 
   // keshlar (sim holatidan hosila; hash'ga kirmaydi)
@@ -1194,7 +1202,8 @@ export class World implements WorldView {
       return;
     }
     e.targetId = t.id;
-    if (this.inRange(e, w, t)) {
+    // Ko'rish masofasidan uzoq otuvchi (artilleriya) nishon ko'rinmaguncha yaqinlashadi
+    if (this.inRange(e, w, t) && this.canSee(e, w, t)) {
       if (e.hasGoal) this.clearGoal(e);
       return;
     }
@@ -1443,6 +1452,37 @@ export class World implements WorldView {
 
   // =================================================================== nishon
 
+  /**
+   * Ko'ruvchi qoidasi: o'z ko'rish masofasidan uzoqroq otadigan qurol (artilleriya) faqat jamoaning
+   * biror ob'ekti ko'rib turgan nishonga otadi. Qolganlar uchun doim true.
+   */
+  private canSee(e: SimEntity, w: WeaponDef, t: SimEntity): boolean {
+    return w.range <= e.d.sight || this.spotted(e.team, t);
+  }
+
+  /** Nishonni jamoaning biror tirik ob'ekti ko'ryaptimi (ko'rish doirasi nishon chetigacha). */
+  spotted(team: number, t: SimEntity): boolean {
+    if (this.spotTick !== this.tick) {
+      this.spotCache.clear();
+      this.spotTick = this.tick;
+    }
+    const key = t.id * 8 + team;
+    const hit = this.spotCache.get(key);
+    if (hit !== undefined) return hit;
+    let seen = false;
+    const out = this.spotScratch;
+    this.tgrid.query(t.x, t.y, MAX_SIGHT, out);
+    const es = this.entities;
+    for (let k = 0; k < out.length && !seen; k++) {
+      const o = es[out[k]];
+      if (o.team !== team || o.hp <= 0) continue;
+      const r = o.building && !this.complete(o) ? Math.min(o.d.sight, o.d.size * 500 + SITE_SIGHT_EXTRA) : o.d.sight;
+      if (dist(o.x, o.y, t.x, t.y) - t.d.radius <= r) seen = true;
+    }
+    this.spotCache.set(key, seen);
+    return seen;
+  }
+
   private canHit(w: WeaponDef, t: SimEntity): boolean {
     return t.air ? w.targetsAir : w.targetsGround;
   }
@@ -1473,7 +1513,8 @@ export class World implements WorldView {
       !!cur &&
       this.validTarget(e, w, cur) &&
       this.edgeDist(e, cur) <= scan &&
-      !(w.minRange && dist(e.x, e.y, cur.x, cur.y) < w.minRange);
+      !(w.minRange && dist(e.x, e.y, cur.x, cur.y) < w.minRange) &&
+      this.canSee(e, w, cur);
     if (curOk && this.tick < e.retargetAt) return cur!;
     if (!curOk && !e.targetId && this.tick < e.retargetAt) return null;
     e.retargetAt = this.tick + RETARGET_TICKS;
@@ -1495,6 +1536,8 @@ export class World implements WorldView {
       if (w.minRange && cd < w.minRange) continue;
       const d = Math.max(0, cd - t.d.radius);
       if (d > scan) continue;
+      if (best && (d > bestD || (d === bestD && t.id > best.id))) continue; // ko'rishni faqat nomzodga tekshiramiz
+      if (!this.canSee(e, w, t)) continue;
       if (!best || d < bestD || (d === bestD && t.id < best.id)) {
         best = t;
         bestD = d;
@@ -1521,7 +1564,7 @@ export class World implements WorldView {
         e.targetId = 0;
         continue;
       }
-      if (!this.inRange(e, w, t)) continue;
+      if (!this.inRange(e, w, t) || !this.canSee(e, w, t)) continue;
       this.fire(e, w, t);
       e.cd = w.cooldown;
     }

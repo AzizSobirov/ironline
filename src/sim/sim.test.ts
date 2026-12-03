@@ -680,6 +680,8 @@ describe('buyruqlar', () => {
       for (let b = a + 1; b < gs.length; b++) expect(Math.hypot(gs[a].x - gs[b].x, gs[a].y - gs[b].y)).toBeGreaterThan(900);
     for (const e of gs) expect(Math.hypot(e.x - g.x, e.y - g.y)).toBeLessThan(3500);
     const art = w.spawnUnit(1, 'artillery', at(o.tx + 11), at(o.ty));
+    // artilleriyaga ko'ruvchi kerak: razvedka qo'riqlanayotgan tankni uzoqdan ko'radi
+    w.spawnUnit(1, 'scout', at(o.tx + 9), at(o.ty));
     expect(Math.hypot(art.x - g.x, art.y - g.y)).toBeGreaterThan(9000);
     let engaged = false;
     for (let i = 0; i < 2000 && w.entityById(art.id); i++) {
@@ -785,5 +787,26 @@ describe("ko'p stvolli qurollar", () => {
     expect(n).toBe(3);
     expect(new Set(offs.slice(0, n)).size).toBe(n); // ketma-ket 3 otish — 3 xil stvol
     expect(offs[n]).toBe(offs[0]); // keyin aylana takrorlanadi
+  });
+});
+
+describe("ko'ruvchi qoidasi (artilleriya)", () => {
+  const setup = (withSpotter: boolean): { shots: number } => {
+    const w = World.create({ seed: 51419, players: [{ team: 0, ai: null }, { team: 1, ai: null }], startCredits: 1000, sandbox: true });
+    const X = 40000, Y = 30000;
+    const art = w.sandboxSpawnUnit(0, 'artillery', X, Y)!;
+    // nishon: artilleriya masofasida (13000), lekin uning ko'rishidan (9000) tashqarida
+    const tgt = w.sandboxSpawnUnit(1, 'heavy_tank', X + 11500, Y)!;
+    if (withSpotter) w.sandboxSpawnUnit(0, 'scout', X + 3000, Y + 3000);
+    let shots = 0;
+    for (let i = 0; i < 200; i++) for (const e of w.step([])) if (e.type === 'shot' && e.src === art.id) shots++;
+    expect(w.entityById(tgt.id)).toBeDefined();
+    return { shots };
+  };
+  it("ko'ruvchisiz ko'rinmas nishonga otmaydi", () => {
+    expect(setup(false).shots).toBe(0);
+  });
+  it("ko'ruvchi bo'lsa — otadi", () => {
+    expect(setup(true).shots).toBeGreaterThan(0);
   });
 });

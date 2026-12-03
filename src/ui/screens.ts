@@ -587,7 +587,8 @@ export class Screens {
       ['Ekstraktor T2', `Ekstraktorni tanlab yaxshilang (U): daromad ${getDef('extractor').income} → ${getDef('extractor_t2').income}/s, zirh qalinroq`],
       ["Ta'mirlash", "Ta'mirlash maskani radiusdagi o'z birliklarini bepul davolaydi (yashil nurlar); quruvchi — shikastlangan ob'ektni bosing"],
       ['Zirh', "Har zarbadan qat'iy son ayiradi (kamida 20% o'tadi) — mayda o'qlar og'ir zirhga kam ta'sir qiladi"],
-      ['Binolarga ×', 'Artilleriya va bombardimonchi binolarga ko\'proq zarar beradi'],
+      ['Artilleriya', "Ko'rishidan uzoqqa otadi, lekin faqat jamoangiz ko'rib turgan nishonga — oldinga razvedka yuboring"],
+      ['Binolarga ×', "Artilleriya, bombardimonchi va olovli tank binolarga ko'proq, vertolyotlar kamroq zarar beradi"],
     ];
     const table = (title: string, data: [string, string][]): HTMLElement =>
       h(

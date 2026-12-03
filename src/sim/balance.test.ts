@@ -401,13 +401,15 @@ describe('balans: T3 mudofaa va yangi birliklar', () => {
     for (const id of ['turret_t2', 'turret_t3']) expect(DEFS.artillery.weapon!.range).toBeGreaterThan(DEFS[id].weapon!.range + 2000);
   });
 
-  it('(f) artilleriya T3 turretni zarar olmasdan yiqitadi', () => {
+  it("(f) artilleriya ko'ruvchi bilan T3 turretni zarar olmasdan yiqitadi", () => {
     const w = World.create(humans(230));
     unlockLand(w, 0);
     hasLab(w, 0);
     const a = arena(w);
     const p = placeable(w, 'turret_t3', 0, a.x0 + 4, a.cy);
     const tur = w.placeBuilding(0, 'turret_t3', p.tx, p.ty, true);
+    // ko'ruvchi: razvedka turretni ko'radi (sight 11000), lekin uning masofasidan (10000) tashqarida
+    w.spawnUnit(1, 'scout', at(p.tx + 11), at(p.ty));
     const art = w.spawnUnit(1, 'artillery', at(p.tx + 26), at(p.ty));
     w.step([{ team: 1, cmd: { type: 'attack', ids: [art.id], targetId: tur.id } }]);
     run(w, 240 * 20, () => !alive(w, tur) || !alive(w, art));

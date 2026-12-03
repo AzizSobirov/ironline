@@ -93,7 +93,7 @@ type DefInput = Partial<EntityDef> & Pick<EntityDef, 'id' | 'name' | 'category' 
 function def(d: DefInput): EntityDef {
   const isB = d.category === 'building';
   const size = d.size ?? (isB ? 2 : 0);
-  return {
+  const r: EntityDef = {
     desc: '',
     radius: isB ? size * 500 : 350,
     sight: 8000,
@@ -112,6 +112,10 @@ function def(d: DefInput): EntityDef {
     hotkey: '',
     ...d,
   };
+  // Qurolli bino (turret/zenit/shtab) o'zi otadigan masofani ko'radi: aks holda tuman ichidagi
+  // ko'rinmas nishonga otib, o'yinchi o'q qayoqqa ketayotganini ko'rmasdi.
+  if (isB && r.weapon) r.sight = Math.max(r.sight, r.weapon.range + 1000);
+  return r;
 }
 
 // --------------------------------------------------------------------- binolar
@@ -195,7 +199,7 @@ const BUILDINGS: EntityDef[] = [
     upgradeFrom: 'factory_air_t2', requires: 'lab',
   }),
   def({
-    id: 'lab', name: 'Tajriba markazi', desc: "Og'ir texnika uchun texnologiya. Titan qurishga ruxsat beradi.",
+    id: 'lab', name: 'Tajriba markazi', desc: "Texnologiya markazi: barcha T3 yangilanishlarini ochadi va Titan quradi.",
     category: 'building', hp: 1400, cost: 1200, buildTime: 420, size: 2, armor: 3, hotkey: 'l',
     builds: ['titan'], requires: 'factory_land',
   }),
@@ -279,7 +283,7 @@ const UNITS: EntityDef[] = [
     buildPower: 1, builds: ['extractor', 'factory_land', 'factory_air', 'lab', 'repair_bay', 'mint', 'turret', 'aa_turret', 'wall'],
   }),
   def({
-    id: 'scout', name: 'Razvedka', desc: "Tez va arzon: ekstraktor va quruvchilarni ta'qib qiladi. Zirhga ojiz.",
+    id: 'scout', name: 'Razvedka', desc: "Tez va arzon, uzoqni ko'radi: razvedka, ekstraktor va quruvchilarga hujum uchun. Zirhga ojiz.",
     category: 'unit', hp: 120, cost: 80, buildTime: 50, speed: 165, radius: 280, sight: 11000, hotkey: 'q',
     weapon: W({ range: 4500, damage: 6, cooldown: 8 }),
   }),
@@ -289,7 +293,7 @@ const UNITS: EntityDef[] = [
     weapon: W({ range: 5500, damage: 17, cooldown: 12, projectile: 'shell', speed: 520 }),
   }),
   def({
-    id: 'heavy_tank', name: "Og'ir tank", desc: "Qalin zirh: yengil qurollar deyarli o'tmaydi. Sekin, qimmat.",
+    id: 'heavy_tank', name: "Og'ir tank", desc: "Qalin zirh: mayda o'qlar (razvedka, hovercraft) kam ta'sir qiladi; qo'sh to'p. Sekin, qimmat.",
     category: 'unit', hp: 850, cost: 380, buildTime: 180, speed: 62, radius: 430, armor: 5, hotkey: 'e',
     weapon: W({ range: 5500, damage: 24, cooldown: 13, projectile: 'shell', speed: 480, splash: 300, barrels: [-75, 75] }),
   }),
@@ -299,9 +303,9 @@ const UNITS: EntityDef[] = [
     weapon: W({ range: 13000, minRange: 3500, damage: 50, cooldown: 60, projectile: 'shell', speed: 260, splash: 850, vsBuilding: 180 }),
   }),
   def({
-    id: 'aa_truck', name: 'Zenit mashinasi', desc: 'Havo nishonlariga qarshi.',
+    id: 'aa_truck', name: 'Zenit mashinasi', desc: "Havo nishonlariga qarshi: ikki raketa blokidan navbat bilan otadi.",
     category: 'unit', hp: 260, cost: 200, buildTime: 100, speed: 85, radius: 330, armor: 1, hotkey: 't',
-    weapon: W({ range: 8500, damage: 22, cooldown: 9, projectile: 'missile', speed: 600, targetsGround: false, targetsAir: true }),
+    weapon: W({ range: 8500, damage: 14, cooldown: 5, projectile: 'missile', speed: 600, targetsGround: false, targetsAir: true, barrels: [-86, 86] }),
   }),
   def({
     id: 'hover', name: 'Hovercraft', desc: "Suv va quruqlikda yuradi.",
@@ -311,7 +315,7 @@ const UNITS: EntityDef[] = [
   def({
     id: 'gunship', name: 'Vertolyot', desc: "Quruqlikdagi birliklarga hujum qiladi. Binolarga kuchsiz (bazaga bombardimonchi kerak).",
     category: 'unit', hp: 340, cost: 380, buildTime: 170, speed: 110, radius: 380, armor: 2, move: 'air', hotkey: 'g',
-    weapon: W({ range: 5000, damage: 24, cooldown: 12, projectile: 'missile', speed: 550, vsBuilding: 60 }),
+    weapon: W({ range: 5000, damage: 14, cooldown: 6, projectile: 'missile', speed: 550, vsBuilding: 60, barrels: [-250, 250] }),
   }),
   def({
     id: 'bomber', name: 'Bombardimonchi', desc: 'Binolarga katta zarar (x4). Birliklarga kuchsiz, himoyasiz.',
@@ -336,7 +340,7 @@ const UNITS: EntityDef[] = [
   }),
   def({
     id: 'missile_tank', name: 'Raketa tanki', desc: "Uzoq masofali raketalar: yer va havo nishonlariga. Yaqin jangda zaif.",
-    category: 'unit', hp: 640, cost: 560, buildTime: 220, speed: 70, radius: 400, armor: 3, hotkey: 'm', sight: 10000,
+    category: 'unit', hp: 640, cost: 560, buildTime: 220, speed: 70, radius: 400, armor: 3, hotkey: 'm', sight: 11500,
     weapon: W({ range: 10500, minRange: 2000, damage: 25, cooldown: 13, projectile: 'missile', speed: 520, splash: 500, targetsAir: true, barrels: [0, -113, 113] }),
   }),
   def({
@@ -347,7 +351,7 @@ const UNITS: EntityDef[] = [
   def({
     id: 'heavy_gunship', name: "Og'ir vertolyot", desc: "Qalin zirhli hujum vertolyoti: yer nishonlarini raketalar bilan yo'q qiladi.",
     category: 'unit', hp: 820, cost: 650, buildTime: 260, speed: 95, radius: 440, armor: 4, move: 'air', hotkey: 'h',
-    weapon: W({ range: 6000, damage: 42, cooldown: 14, projectile: 'missile', speed: 600, splash: 300, vsBuilding: 60 }),
+    weapon: W({ range: 6000, damage: 23, cooldown: 7, projectile: 'missile', speed: 600, splash: 300, vsBuilding: 60, barrels: [-359, 359] }),
   }),
   def({
     id: 'heavy_bomber', name: 'Strategik bombardimonchi', desc: "Bazalarni vayron qiladi: juda katta bomba yuki. Birliklarga kuchsiz, qiruvchilardan himoya kerak.",
@@ -355,9 +359,9 @@ const UNITS: EntityDef[] = [
     weapon: W({ range: 2200, damage: 140, cooldown: 90, projectile: 'shell', speed: 320, splash: 1800, vsBuilding: 400 }),
   }),
   def({
-    id: 'titan', name: 'Titan', desc: "Eksperimental yuruvchi. Juda qimmat, juda kuchli.",
+    id: 'titan', name: 'Titan', desc: "Eksperimental yuruvchi: qo'sh lazer, yer va havo nishonlariga. Juda qimmat, juda kuchli.",
     category: 'unit', hp: 5200, cost: 3500, buildTime: 900, speed: 40, radius: 800, armor: 12, hotkey: 'x', sight: 11000,
-    weapon: W({ range: 9000, damage: 120, cooldown: 30, projectile: 'laser', targetsAir: true }),
+    weapon: W({ range: 9000, damage: 63, cooldown: 15, projectile: 'laser', targetsAir: true, barrels: [-156, 156] }),
   }),
 ];
 

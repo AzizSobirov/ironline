@@ -1136,7 +1136,7 @@ const missileTank: Spec = {
   turretOff: -3.5,
 };
 
-/** Mamont: juda katta, ikki qo'sh zanjir, qo'sh og'ir to'p, yon raketa podlari. */
+/** Mamont: juda katta, ikki qo'sh zanjir, qo'sh og'ir to'p, yon zirh qutilari. */
 const mammoth: Spec = {
   muzzleLen: 24,
   body(c, p) {
@@ -1157,10 +1157,10 @@ const mammoth: Spec = {
       c.rect(22, y - 2.2, 2.6, 4.4).fill(M0);
       c.rect(22.5, y - 1.5, 1.4, 3).fill(M3);
     }
-    // yon raketa podlari
+    // yon zirh qutilari (raketa emas — Mamontda faqat qo'sh to'p bor)
     for (const y of [-10.5, 7]) {
       c.roundRect(-6, y, 9, 3.5, 1).fill(M1);
-      for (const x of [-3.5, -0.5, 2.5]) c.circle(x, y + 1.75, 0.8).fill(0xe8e8e8);
+      c.rect(-5, y + 1.2, 7, 1.1).fill({ color: M3, alpha: 0.6 });
     }
     const P = [9, -6.5, 9, 6.5, 5, 9, -8, 9, -10.5, 6, -10.5, -6, -8, -9, 5, -9];
     c.poly(P).fill(p.deep);
@@ -1175,6 +1175,7 @@ const mammoth: Spec = {
 
 /** Og'ir vertolyot: zirhli fyuzelyaj, raketa podli qanotchalar, olti parrakli rotor. */
 const heavyGunship: Spec = {
+  muzzleLen: 3,
   body(c, p) {
     c.rect(-21, -1.6, 12, 3.2).fill(p.dark);
     c.roundRect(-23, -6, 3.5, 12, 1).fill(M2);
@@ -1375,6 +1376,7 @@ const artillery: Spec = {
 };
 
 const aaTruck: Spec = {
+  muzzleLen: 3,
   body(c, p) {
     for (const x of [-6, 0, 6]) {
       wheel(c, x, -6.5, 4, 2.6);
@@ -1417,6 +1419,7 @@ const hover: Spec = {
 };
 
 const gunship: Spec = {
+  muzzleLen: 2,
   body(c, p) {
     c.rect(-17, -1.3, 10, 2.6).fill(p.dark); // dum
     c.roundRect(-18.5, -5, 3, 10, 1).fill(M2);
@@ -1468,6 +1471,7 @@ const interceptor: Spec = {
 };
 
 const titan: Spec = {
+  muzzleLen: 23,
   body(c, p) {
     c.regularPoly(0, 0, 17, 8, Math.PI / 8).fill(p.deep);
     c.regularPoly(0, 0, 15, 8, Math.PI / 8).fill(p.main);
