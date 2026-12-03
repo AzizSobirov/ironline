@@ -167,6 +167,7 @@ export class World implements WorldView {
   private ais: Array<AiController | null> = [];
   private playerByTeam: Array<Player | undefined> = [];
   private lastNoCredits: number[] = [];
+  /** Oxirgi hujum signali: [jamoa*2 + (bino ? 1 : 0)] — bino va birlik signallari alohida. */
   private lastUnderAttack: number[] = [];
   private ev: SimEvent[] = [];
   private scratch: number[] = [];
@@ -201,7 +202,8 @@ export class World implements WorldView {
       this.playerByTeam[ps.team] = p;
       this.ais[ps.team] = ps.ai ? new AiController(ps.team, ps.ai, (this.seed ^ Math.imul(ps.team + 1, 0x9e3779b1)) >>> 0) : null;
       this.lastNoCredits[ps.team] = -1_000_000;
-      this.lastUnderAttack[ps.team] = -1_000_000;
+      this.lastUnderAttack[ps.team * 2] = -1_000_000;
+      this.lastUnderAttack[ps.team * 2 + 1] = -1_000_000;
     }
   }
 
@@ -1696,9 +1698,10 @@ export class World implements WorldView {
       t.lastAttackerId = src;
       t.lastAttackedAt = this.tick;
     }
-    if (this.tick - this.lastUnderAttack[t.team] >= UNDER_ATTACK_THROTTLE) {
-      this.lastUnderAttack[t.team] = this.tick;
-      this.ev.push({ type: 'underAttack', team: t.team, x: t.x, y: t.y });
+    const ak = t.team * 2 + (t.building ? 1 : 0);
+    if (this.tick - (this.lastUnderAttack[ak] ?? -1_000_000) >= UNDER_ATTACK_THROTTLE) {
+      this.lastUnderAttack[ak] = this.tick;
+      this.ev.push({ type: 'underAttack', team: t.team, x: t.x, y: t.y, building: t.building });
     }
   }
 

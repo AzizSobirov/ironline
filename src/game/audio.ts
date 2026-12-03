@@ -430,7 +430,10 @@ export class GameAudio {
           if (e.team === localTeam) this.cueProduced();
           break;
         case 'underAttack':
-          if (e.team === localTeam) this.cueUnderAttack();
+          if (e.team === localTeam) {
+            if (e.building) this.cueUnderAttack();
+            else this.cueUnitsAttacked();
+          }
           break;
         case 'notEnoughCredits':
           if (e.team === localTeam) this.cueNoCredits();
@@ -565,6 +568,14 @@ export class GameAudio {
     if (!this.cooldownOk('underAttack', 6000) || !this.uiReady(0.8)) return;
     for (let i = 0; i < 4; i++) {
       this.tone('ui', 0, { type: 'square', f0: i % 2 === 0 ? 620 : 460, dur: 0.14, hold: 0.09, gain: 0.09, delay: i * 0.16, attack: 0.006, lp: 1800 });
+    }
+  }
+
+  /** Birliklar jangda: sirenadan yumshoqroq, ikki qisqa signal. */
+  private cueUnitsAttacked(): void {
+    if (!this.cooldownOk('unitsAttacked', 10000) || !this.uiReady(0.5)) return;
+    for (let i = 0; i < 2; i++) {
+      this.tone('ui', 0, { type: 'triangle', f0: 540, dur: 0.1, hold: 0.05, gain: 0.07, delay: i * 0.14, attack: 0.006, lp: 1600 });
     }
   }
 

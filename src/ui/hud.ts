@@ -274,7 +274,8 @@ export class Hud {
           if (ev.team !== LOCAL_TEAM) break;
           this.minimap.flash(ev.x, ev.y);
           this.ctrl.lastAlert = { x: ev.x * MILLI_TO_PX, y: ev.y * MILLI_TO_PX };
-          this.ctx.toast('Bazamizga hujum!', 'danger', 'attack', 8000);
+          if (ev.building) this.ctx.toast('Bazamizga hujum!', 'danger', 'attack', 8000);
+          else this.ctx.toast("Qo'shinlarimiz jangda", 'warn', 'attack-units', 8000);
           break;
         case 'notEnoughCredits':
           if (ev.team === LOCAL_TEAM) this.ctx.toast('Kredit yetarli emas', 'warn', 'credits', 2500);

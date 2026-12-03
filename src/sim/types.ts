@@ -164,7 +164,7 @@ export type SimEvent =
   | { type: 'death'; x: number; y: number; team: number; defId: string; building: boolean }
   | { type: 'built'; id: number; team: number; defId: string }
   | { type: 'produced'; id: number; team: number; defId: string }
-  | { type: 'underAttack'; team: number; x: number; y: number }
+  | { type: 'underAttack'; team: number; x: number; y: number; /** Bino (true) yoki birlik (false) zarar oldi. */ building: boolean }
   | { type: 'notEnoughCredits'; team: number }
   | { type: 'playerDefeated'; team: number };
 
