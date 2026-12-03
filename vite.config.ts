@@ -47,4 +47,7 @@ export default defineConfig({
   base: './',
   plugins: [viteSingleFile(), pwaPlugin()],
   build: { target: 'es2020' },
+  // ngrok tunnel orqali kirish (subdomen har safar o'zgaradi — nuqta bilan boshlangani barcha subdomenlarni qamraydi)
+  server: { allowedHosts: ['.ngrok-free.app', '.ngrok.app', '.ngrok.io'] },
+  preview: { allowedHosts: ['.ngrok-free.app', '.ngrok.app', '.ngrok.io'] },
 });
