@@ -22,6 +22,8 @@ export interface GameOptions {
 
 export interface ScreenHandlers {
   start(setup: GameSetup, opts: GameOptions): void;
+  /** Sinov maydoni (sandbox) — asboblar paneli bilan lokal o'yin. */
+  sandbox(): void;
   resume(): void;
   restart(): void;
   toMenu(): void;
@@ -325,6 +327,7 @@ export class Screens {
         { class: 'menu-nav', 'aria-label': 'Bosh menyu' },
         item("Yangi o'yin", 'AI raqiblarga qarshi', () => this.show('setup'), true),
         item("Tarmoq o'yini", 'Mahalliy tarmoqdagi xonalar', () => this.show('lobby')),
+        item('Sandbox', "Birlik va binolarni qo'yib sinash", () => this.handlers.sandbox()),
         item("Qo'llanma", 'Boshqaruv va o\'yin asoslari', () => this.show('help')),
         item('Sozlamalar', 'Ovoz, grafika, kamera', () => this.show('settings')),
       ),
@@ -562,9 +565,9 @@ export class Screens {
       ['Chap tugma', "Tanlash; tanlov bo'lsa — yurish / dushmanga hujum; sudrash — ramka"],
       ['Ikki marta bosish', 'Ekrandagi shu turdagi hammasi'],
       ["O'ng tugma", "Tanlovni bekor qilish; sudrash — kamerani surish"],
-      ['Shift', "Qo'shib tanlash; buyruqlarni navbatga qo'yish"],
+      ['Shift', "Qo'shib tanlash; buyruqlarni navbatga qo'yish; bino qo'yishda — rejimdan chiqmay ketma-ket qo'yish"],
       ['A · S · P · G', "Hujum-yurish · To'xtat · Patrul · Qo'riqla"],
-      ['P + Shift', "Patrul marshruti: Shift bilan nuqtalar qo'shing, oddiy bosish — oxirgi nuqta. Birliklar aylana bo'ylab yuradi"],
+      ['P', "Patrul marshruti: nuqtalarni ketma-ket bosing, o'ng tugma yoki Esc — tugatish. Birliklar aylana bo'ylab yuradi"],
       ['Delete ×2', "O'zini portlatish"],
       ['Ctrl + 1..9', 'Guruh tayinlash; 1..9 — tanlash, ikki marta — kamera'],
       ['Space', "So'nggi signalga o'tish"],

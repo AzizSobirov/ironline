@@ -68,13 +68,16 @@ export class Chat {
     if (kind === 'system') {
       el.textContent = line.text;
     } else {
-      if (kind === 'ai') el.append(h('span', { class: 'chat-tag', text: 'AI' }));
-      const name = h('span', { class: 'chat-name', text: line.name });
+      // kim yozgani bir blok (uzilmaydi), matn alohida ustun: uzun xabar davomi matn bilan bir tekisda
+      const who = h('span', { class: 'chat-who' });
+      if (kind === 'ai') who.append(h('span', { class: 'chat-tag', text: 'AI' }));
+      const name = h('span', { class: 'chat-name', text: line.name + ':' });
       name.style.color = TEAM_CSS[line.team] ?? 'var(--text)';
+      who.append(name);
       const text = document.createElement('span');
       text.className = 'chat-text';
-      text.textContent = ': ' + line.text;
-      el.append(name, text);
+      text.textContent = line.text;
+      el.append(who, text);
     }
     this.log.append(el);
     this.rows.push({ el, at: this.now });

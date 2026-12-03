@@ -1,17 +1,11 @@
 // Pastki tanlov paneli: bitta ob'ekt ma'lumoti yoki turlar bo'yicha guruhlar + buyruq tugmalari.
-import type { Entity, Stance } from '../sim/types';
+import type { Entity } from '../sim/types';
 import { getDef } from '../sim/defs';
 import type { Controller } from './controller';
 import { LOCAL_TEAM, TEAM_CSS, type GameCtx } from './ctx';
 import { fmtNum, h, setAttr, setClass, setStyle, setText } from './dom';
 import { UI_ICONS, defIcon } from './icons';
 import { healSummary, weaponSummary } from './tooltip';
-
-const STANCES: { id: Stance; label: string; icon: string }[] = [
-  { id: 'aggressive', label: 'Agressiv', icon: UI_ICONS.aggressive },
-  { id: 'hold', label: 'Joyida tur', icon: UI_ICONS.hold },
-  { id: 'passive', label: 'Passiv', icon: UI_ICONS.passive },
-];
 
 interface CmdBtn {
   el: HTMLButtonElement;
@@ -22,6 +16,14 @@ export class SelectionPanel {
   readonly root: HTMLElement;
   private info: HTMLElement;
   private cmds: HTMLElement;
+  /**
+   * Tafsilotlar (tavsif + ko'rsatkichlar): ⓘ tugmasiga hover/fokusda yoki bosilganda ochiladi.
+   * Panel clip-path bilan kesilgani uchun u panel ichida emas — hud.ts uni HUD ildiziga qo'yadi (position: fixed).
+   */
+  readonly detail: HTMLElement;
+  private detailHover = false;
+  private detailPinned = false;
+  private detailBtn: HTMLButtonElement | null = null;
   private key = '';
   // bitta ob'ekt ko'rinishidagi yangilanadigan elementlar
   private hpFill: HTMLElement | null = null;
@@ -37,14 +39,13 @@ export class SelectionPanel {
   private bPatrol: CmdBtn;
   private bGuard: CmdBtn;
   private bDestruct: CmdBtn;
-  private stanceBox: HTMLElement;
-  private stanceBtns = new Map<Stance, HTMLButtonElement>();
 
   constructor(
     private ctx: GameCtx,
     private ctrl: Controller,
   ) {
     this.info = h('div', { class: 'sp-info' });
+    this.detail = h('div', { class: 'tooltip sp-detail', id: 'sp-detail', role: 'tooltip', hidden: true });
     const mk = (icon: string, label: string, key: string, fn: () => void, cls = ''): CmdBtn => {
       const lab = h('span', { class: 'cmd-label' }, label);
       const el = h(
@@ -62,22 +63,10 @@ export class SelectionPanel {
     this.bGuard = mk(UI_ICONS.guard, "Qo'riqla", 'G', () => this.ctrl.beginTarget('guard'));
     this.bDestruct = mk(UI_ICONS.destruct, "O'zini portlat", 'Del', () => this.ctrl.selfDestruct(), 'cmd-danger');
 
-    this.stanceBox = h('div', { class: 'stances', role: 'group', 'aria-label': 'Xulq-atvor' });
-    for (const s of STANCES) {
-      const b = h(
-        'button',
-        { class: 'stance', type: 'button', 'aria-pressed': 'false', 'aria-label': s.label, title: s.label, onclick: () => this.ctrl.setStance(s.id) },
-        h('span', { class: 'cmd-icon', html: s.icon }),
-        h('span', { class: 'cmd-label' }, s.label),
-      );
-      this.stanceBtns.set(s.id, b);
-      this.stanceBox.append(b);
-    }
     this.cmds = h(
       'div',
       { class: 'sp-cmds', role: 'toolbar', 'aria-label': 'Buyruqlar' },
       h('div', { class: 'cmd-grid' }, this.bAttack.el, this.bStop.el, this.bPatrol.el, this.bGuard.el, this.bDestruct.el),
-      this.stanceBox,
     );
     this.root = h('section', { class: 'selpanel', 'aria-label': 'Tanlov', hidden: true }, this.info, this.cmds);
   }
@@ -103,9 +92,13 @@ export class SelectionPanel {
       this.queueKey = '';
       this.groupEls.clear();
       this.info.replaceChildren();
+      this.detail.replaceChildren();
+      this.detailBtn = null;
+      this.detailHover = false;
       if (sel.length === 1) this.buildSingle(sel[0], true);
       else if (sel.length > 1) this.buildMulti(sel);
       else if (inspect) this.buildSingle(inspect, false);
+      this.syncDetail(); // qadalgan bo'lsa — yangi ob'ekt tafsilotlari ochiq qoladi
     }
     if (key === 'none') return;
 
@@ -136,13 +129,14 @@ export class SelectionPanel {
           { class: 'sp-name' },
           d.name,
           !own ? h('span', { class: enemy ? 'tag tag-enemy' : 'tag' }, enemy ? 'Raqib' : 'Begona') : null,
+          this.makeDetailBtn(),
         ),
         h('div', { class: 'hp' }, h('span', { class: 'hp-bar' }, this.hpFill), this.hpText),
         this.status,
       ),
     );
     this.info.append(head);
-    if (d.desc) this.info.append(h('p', { class: 'sp-desc' }, d.desc));
+    if (d.desc) this.detail.append(h('p', { class: 'sp-desc' }, d.desc));
     const chips = h('div', { class: 'chips' });
     if (d.weapon) {
       const ws = weaponSummary(d.weapon);
@@ -153,11 +147,75 @@ export class SelectionPanel {
     if (d.income > 0) chips.append(chip('Daromad', `+${d.income}/s`));
     const heal = healSummary(d);
     if (heal) chips.append(chip("Ta'mirlash", heal));
-    if (chips.childElementCount) this.info.append(chips);
+    if (chips.childElementCount) this.detail.append(chips);
+    if (this.detailBtn) this.detailBtn.hidden = this.detail.childElementCount === 0;
     if (own && d.category === 'building' && d.builds.length) {
       this.queueEl = h('div', { class: 'sp-queue', 'aria-label': 'Ishlab chiqarish navbati' });
       this.info.append(this.queueEl);
     }
+  }
+
+  /** ⓘ tugmasi: hover/fokus — vaqtincha ko'rsatadi (CSS), bosish — ochiq qoldiradi (sensor uchun ham). */
+  private makeDetailBtn(): HTMLButtonElement {
+    const b = h('button', {
+      class: 'sp-hint',
+      type: 'button',
+      title: 'Tafsilotlar',
+      'aria-label': 'Tafsilotlar',
+      'aria-controls': 'sp-detail',
+      html: UI_ICONS.info,
+      onclick: () => {
+        if (touch) return; // sensorda: faqat bosib turilganda (pin yo'q)
+        this.detailPinned = !this.detailPinned;
+        this.syncDetail();
+      },
+    });
+    let touch = false;
+    const hover = (on: boolean) => () => {
+      this.detailHover = on;
+      this.syncDetail();
+    };
+    b.addEventListener('pointerenter', (e) => e.pointerType === 'mouse' && hover(true)());
+    b.addEventListener('pointerleave', hover(false));
+    // sensor: bosib turilganda ko'rinadi, qo'yib yuborilsa yo'qoladi
+    b.addEventListener('pointerdown', (e) => {
+      touch = e.pointerType !== 'mouse';
+      if (touch) hover(true)();
+    });
+    b.addEventListener('pointerup', (e) => e.pointerType !== 'mouse' && hover(false)());
+    b.addEventListener('pointercancel', hover(false));
+    b.addEventListener('contextmenu', (e) => e.preventDefault());
+    b.addEventListener('focus', () => b.matches(':focus-visible') && hover(true)());
+    b.addEventListener('blur', hover(false));
+    this.detailBtn = b;
+    return b;
+  }
+
+  /** Tafsilotlarni ko'rsatish/yashirish va ⓘ tugmasi yoniga joylash (faqat holat o'zgarganda o'qiladi). */
+  private syncDetail(): void {
+    const b = this.detailBtn;
+    const show = !!b && !b.hidden && this.detail.childElementCount > 0 && !this.root.hidden && (this.detailPinned || this.detailHover);
+    if (b) {
+      setAttr(b, 'aria-expanded', this.detailPinned ? 'true' : 'false');
+      setClass(b, 'on', this.detailPinned);
+    }
+    this.detail.hidden = !show;
+    if (!show || !b) return;
+    const a = b.getBoundingClientRect();
+    const tw = this.detail.offsetWidth;
+    const th = this.detail.offsetHeight;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    // avval chapda (panel o'ng sidebar'da bo'lsa), sig'masa — tepada; ekran ichida qisiladi
+    let x = a.left - tw - 10;
+    let y = a.top - 8;
+    if (x < 8) {
+      x = Math.min(Math.max(8, a.left - 12), vw - tw - 8);
+      y = a.top - th - 10;
+      if (y < 8) y = a.bottom + 10;
+    }
+    y = Math.max(8, Math.min(y, vh - th - 8));
+    this.detail.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
   }
 
   private refreshSingle(e: Entity): void {
@@ -283,13 +341,6 @@ export class SelectionPanel {
     setClass(this.bDestruct.el, 'armed', armed);
     setText(this.bDestruct.label, armed ? 'Tasdiqlang' : "O'zini portlat");
 
-    const withWeapon = sel.filter((e) => !!w.def(e).weapon);
-    this.stanceBox.hidden = withWeapon.length === 0;
-    if (withWeapon.length) {
-      const first = withWeapon[0].stance;
-      const same = withWeapon.every((e) => e.stance === first);
-      for (const [id, b] of this.stanceBtns) setAttr(b, 'aria-pressed', same && id === first ? 'true' : 'false');
-    }
   }
 }
 

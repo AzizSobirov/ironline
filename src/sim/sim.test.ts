@@ -719,3 +719,54 @@ describe('unumdorlik', () => {
     expect(avg).toBeLessThan(12);
   });
 });
+
+describe('sinov maydoni (sandbox)', () => {
+  const sb = (): World =>
+    World.create({ seed: 51419, players: [{ team: 0, ai: null }, { team: 1, ai: null }], startCredits: 1000, sandbox: true });
+
+  it("shtab yo'q qilinsa ham jamoa mag'lub bo'lmaydi, g'olib aniqlanmaydi", () => {
+    const w = sb();
+    const hqs = w.entities.filter((e) => e.defId === 'hq').map((e) => e.id);
+    const ev = w.sandboxRemove(hqs);
+    expect(ev.filter((e) => e.type === 'death').length).toBe(2);
+    for (let i = 0; i < 40; i++) w.step([]);
+    expect(w.winner).toBe(-1);
+    expect(w.players.every((p) => p.alive)).toBe(true);
+    expect(w.entities.some((e) => e.team === 1 && e.defId === 'light_tank')).toBe(true);
+  });
+
+  it("texnologiyasiz bino qo'yish, birlikni o'tib bo'ladigan joyga qo'yish, tiklash", () => {
+    const w = sb();
+    const st = w.map.starts[0];
+    let t3 = null;
+    for (let r = 4; r < 12 && !t3; r++) t3 = w.sandboxPlaceBuilding(1, 'turret_t3', st.tx + r, st.ty + 4);
+    expect(t3?.defId).toBe('turret_t3');
+    expect(w.isComplete(t3!)).toBe(true);
+    // band joyga ikkinchi marta qo'yib bo'lmaydi
+    const tx = Math.floor((t3!.x - 500) / TILE);
+    const ty = Math.floor((t3!.y - 500) / TILE);
+    expect(w.sandboxPlaceBuilding(1, 'turret', tx, ty)).toBeNull();
+    const u = w.sandboxSpawnUnit(0, 'heavy_tank', st.tx * TILE + 500, (st.ty + 3) * TILE + 500)!;
+    expect(w.map.passable('land', Math.floor(u.x / TILE), Math.floor(u.y / TILE))).toBe(true);
+    u.hp = 10;
+    w.sandboxHeal([u.id]);
+    expect(u.hp).toBe(DEFS.heavy_tank.hp);
+  });
+
+  it('raqib AI ni o\'yin davomida yoqish/o\'chirish', () => {
+    const w = sb();
+    expect(w.players[1].ai).toBeNull();
+    w.sandboxSetAi(1, 'hard');
+    expect(w.players[1].ai).toBe('hard');
+    for (let i = 0; i < 200; i++) w.step([]);
+    w.sandboxSetAi(1, null);
+    expect(w.players[1].ai).toBeNull();
+  });
+
+  it("oddiy o'yinda shtabsiz jamoa baribir yutqazadi", () => {
+    const w = World.create({ seed: 51419, players: [{ team: 0, ai: null }, { team: 1, ai: null }], startCredits: 1000 });
+    w.sandboxRemove(w.entities.filter((e) => e.defId === 'hq' && e.team === 1).map((e) => e.id));
+    w.step([]);
+    expect(w.winner).toBe(0);
+  });
+});

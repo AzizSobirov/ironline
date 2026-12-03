@@ -836,6 +836,9 @@ export class AiController {
     const rich = this.isRich(w);
     const recent = w.tick - this.lastThreatTick < 3 * MIN;
     const repeated = tier === 3 && this.repeatedAttack(w);
+    // rejali mudofaa: hujumni kutmasdan, vaqt o'tishi bilan yangilash
+    const p = this.p;
+    const planned = p.defenseTechMin > 0 && w.tick >= p.upgradeFromTick + p.defenseTechMin * MIN * (tier - 1);
     for (const e of s.upgradableOther) {
       const up = nextUpgrade(e.defId)!;
       if (tierOf(up) !== tier) continue;
@@ -846,12 +849,13 @@ export class AiController {
         if (threatened) continue;
         if (tier === 3 && !rich && s.credits < 400) continue;
       } else if (fam === 'aa_turret') {
-        if (tier === 2 && !rich && (s.enemyAir < 3 || s.credits < 150)) continue;
-        if (tier === 3 && !rich && (!repeated || s.enemyAir < 3 || s.credits < 400)) continue;
+        const airPlanned = planned && this.enemyAirSeen;
+        if (tier === 2 && !rich && ((s.enemyAir < 3 && !airPlanned) || s.credits < 150)) continue;
+        if (tier === 3 && !rich && ((!repeated && !airPlanned) || (s.enemyAir < 3 && !airPlanned) || s.credits < 400)) continue;
       } else {
-        // turret: pul bekor tursa yoki bazaga yaqinda (T3: takroriy) hujum bo'lgan bo'lsa
-        if (tier === 2 && !rich && (!recent || s.credits < 300)) continue;
-        if (tier === 3 && !rich && (!repeated || s.credits < 500)) continue;
+        // turret: pul bekor tursa, bazaga yaqinda (T3: takroriy) hujum bo'lgan bo'lsa yoki rejali vaqt kelsa
+        if (tier === 2 && !rich && ((!recent && !planned) || s.credits < 300)) continue;
+        if (tier === 3 && !rich && ((!repeated && !planned) || s.credits < 500)) continue;
       }
       this.push(e, up);
       return true;

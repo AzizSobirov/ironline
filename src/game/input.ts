@@ -148,11 +148,10 @@ export class Input {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
-    if (e.key.startsWith('Arrow')) {
-      if (this.enabled) {
-        this.keys.add(e.key);
-        e.preventDefault();
-      }
+    // O'yinda strelkalar — kamera; o'yin to'xtagan (menyu/pauza) bo'lsa — menyu navigatsiyasiga uzatiladi
+    if (e.key.startsWith('Arrow') && this.enabled) {
+      this.keys.add(e.key);
+      e.preventDefault();
       return;
     }
     if (this.cb.key(e)) e.preventDefault();

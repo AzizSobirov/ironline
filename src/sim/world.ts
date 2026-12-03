@@ -14,6 +14,7 @@ import { Hasher, Rng, TILE, dist, idiv } from './math';
 import { findPath, nearestPassable } from './pathfinding';
 import {
   Terrain,
+  type AiLevel,
   type Command,
   type Entity,
   type GameSetup,
@@ -108,6 +109,9 @@ export interface SimEntity extends Entity {
   /** Oxirgi marta zarar bergan dushman id'si (0 = yo'q) va o'sha tik. Qo'riqchilar shunga javob beradi. */
   lastAttackerId: number;
   lastAttackedAt: number;
+  /** Oxirgi tikdagi siljish (milli-tile/tik): snaryadlar oldindan mo'ljal olishi uchun. */
+  vx: number;
+  vy: number;
 }
 
 /** Ichki snaryad: binolarga zarar ko'paytiruvchisi bilan (render e'tiborsiz qoldiradi). */
@@ -144,6 +148,8 @@ export class World implements WorldView {
   winner = -1;
   readonly unitCap = UNIT_CAP;
   readonly seed: number;
+  /** Sinov maydoni: g'alaba/mag'lubiyat tekshirilmaydi (GameSetup.sandbox). */
+  readonly sandbox: boolean;
 
   private nextId = 1;
   private nextProjId = 1;
@@ -168,6 +174,7 @@ export class World implements WorldView {
 
   private constructor(setup: GameSetup) {
     this.seed = setup.seed | 0;
+    this.sandbox = !!setup.sandbox;
     this.rng = new Rng(this.seed ^ 0x9e3779b9);
     let maxTeam = 0;
     for (const p of setup.players) maxTeam = Math.max(maxTeam, p.team);
@@ -264,10 +271,11 @@ export class World implements WorldView {
     return (this.completedCache[team]?.get(d.requires) ?? 0) > 0;
   }
 
-  canPlace(defId: string, team: number, tx: number, ty: number): boolean {
+  /** ignoreTech — texnologiya talabini tekshirmaslik (sinov maydoni). */
+  canPlace(defId: string, team: number, tx: number, ty: number, ignoreTech = false): boolean {
     const d = DEFS[defId];
     if (!d || d.category !== 'building') return false;
-    if (!this.isUnlocked(defId, team)) return false;
+    if (!ignoreTech && !this.isUnlocked(defId, team)) return false;
     const m = this.map;
     const s = d.size;
     if (d.onResource && s !== 1) return false;
@@ -340,6 +348,8 @@ export class World implements WorldView {
     const ev: SimEvent[] = [];
     this.ev = ev;
     for (const e of this.entities) {
+      e.vx = e.x - e.px;
+      e.vy = e.y - e.py;
       e.px = e.x;
       e.py = e.y;
     }
@@ -363,6 +373,67 @@ export class World implements WorldView {
 
     this.tick++;
     return ev;
+  }
+
+  // =================================================================== sinov maydoni (sandbox)
+  // Faqat lokal sinov o'yinida, tiklar orasida chaqiriladi (tarmoq/replay'ga kirmaydi).
+
+  /** Jamoa AI darajasini almashtirish (null — AI o'chiq). */
+  sandboxSetAi(team: number, level: AiLevel | null): void {
+    const p = this.playerByTeam[team];
+    if (!p) return;
+    p.ai = level;
+    this.ais[team] = level ? new AiController(team, level, (this.seed ^ Math.imul(team + 1, 0x9e3779b1) ^ this.tick) >>> 0) : null;
+  }
+
+  /** Birlikni (x,y milli-tile) atrofidagi o'tish mumkin bo'lgan tile'ga qo'yish; joy topilmasa null. */
+  sandboxSpawnUnit(team: number, defId: string, x: number, y: number): SimEntity | null {
+    const d = DEFS[defId];
+    if (!d || d.category !== 'unit') return null;
+    const tx = tileOf(x);
+    const ty = tileOf(y);
+    if (d.move === 'air') return this.spawnUnit(team, defId, clamp(x, 0, this.map.w * TILE - 1), clamp(y, 0, this.map.h * TILE - 1));
+    if (this.map.passable(d.move, tx, ty)) return this.spawnUnit(team, defId, x, y);
+    const p = nearestPassable(this.map, d.move, tx, ty, 3);
+    return p ? this.spawnUnit(team, defId, p[0] * TILE + 500, p[1] * TILE + 500) : null;
+  }
+
+  /** Tayyor binoni qo'yish (texnologiya talabisiz); joy bo'lmasa null. */
+  sandboxPlaceBuilding(team: number, defId: string, tx: number, ty: number): SimEntity | null {
+    if (!this.canPlace(defId, team, tx, ty, true)) return null;
+    const e = this.placeBuilding(team, defId, tx, ty, true);
+    this.dirty = true;
+    return e;
+  }
+
+  /** Ob'ektlarni darhol yo'q qilish; o'lim hodisalarini qaytaradi (portlash effekti uchun). */
+  sandboxRemove(ids: Iterable<number>): SimEvent[] {
+    let any = false;
+    for (const id of ids) {
+      const e = this.entityById(id);
+      if (e && e.hp > 0) {
+        e.hp = 0;
+        any = true;
+      }
+    }
+    if (!any) return [];
+    const prev = this.ev;
+    const ev: SimEvent[] = [];
+    this.ev = ev;
+    this.removeDead();
+    this.ev = prev;
+    return ev;
+  }
+
+  /** To'liq tiklash: hp maksimal, qurilayotgan bino tayyor bo'ladi. */
+  sandboxHeal(ids: Iterable<number>): void {
+    for (const id of ids) {
+      const e = this.entityById(id);
+      if (!e || e.hp <= 0) continue;
+      e.hp = e.d.hp;
+      e.built = e.d.buildTime;
+    }
+    this.dirty = true;
   }
 
   // =================================================================== ob'ekt yaratish
@@ -443,6 +514,8 @@ export class World implements WorldView {
       assistId: 0,
       lastAttackerId: 0,
       lastAttackedAt: -1_000_000,
+      vx: 0,
+      vy: 0,
     };
   }
 
@@ -1461,6 +1534,18 @@ export class World implements WorldView {
       this.ev.push({ type: 'hit', x: t.x, y: t.y, splash: w.splash, team: e.team });
       return;
     }
+    // Oldindan mo'ljal: snaryad uchib borguncha nishon qayerda bo'lishini hisoblaymiz (raketa o'zi kuzatadi).
+    let tx = t.x;
+    let ty = t.y;
+    if (w.projectile !== 'missile' && (t.vx !== 0 || t.vy !== 0)) {
+      const maxX = this.map.w * TILE - 1;
+      const maxY = this.map.h * TILE - 1;
+      for (let i = 0; i < 3; i++) {
+        const ft = idiv(dist(e.x, e.y, tx, ty), w.speed);
+        tx = clamp(t.x + t.vx * ft, 0, maxX);
+        ty = clamp(t.y + t.vy * ft, 0, maxY);
+      }
+    }
     this.projectiles.push({
       id: this.nextProjId++,
       team: e.team,
@@ -1469,8 +1554,8 @@ export class World implements WorldView {
       y: e.y,
       px: e.x,
       py: e.y,
-      tx: t.x,
-      ty: t.y,
+      tx,
+      ty,
       targetId: t.id,
       damage: w.damage,
       splash: w.splash,
@@ -1937,6 +2022,7 @@ export class World implements WorldView {
   // =================================================================== g'alaba
 
   private checkVictory(): void {
+    if (this.sandbox) return;
     const hasCmd: boolean[] = [];
     for (const e of this.entities) if (e.building && e.d.isCommander && e.hp > 0) hasCmd[e.team] = true;
     const defeatedNow: number[] = [];

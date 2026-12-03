@@ -142,6 +142,8 @@ export class BuildPanel {
     const b = it.btn;
     let longTimer = 0;
     let longFired = false;
+    let touchTip = false; // sensor: maslahat faqat bosib turilganda — qo'yib yuborilsa yopiladi
+    let lastTouch = false;
     b.addEventListener('click', (e) => {
       if (longFired) {
         longFired = false;
@@ -151,20 +153,32 @@ export class BuildPanel {
     });
     b.addEventListener('contextmenu', (e) => {
       e.preventDefault();
+      // sensorda uzoq bosish contextmenu ham chiqaradi — u pointerdown taymerida allaqachon ishlangan
+      if (lastTouch) return;
       if (this.spec.kind === 'produce') this.ctrl.produce(it.id, e.shiftKey ? -5 : -1);
     });
     // Sensor: uzoq bosish — bitta bekor qilish (ishlab chiqarishda) yoki ma'lumot
     b.addEventListener('pointerdown', (e) => {
+      lastTouch = e.pointerType !== 'mouse';
       if (e.pointerType === 'mouse') return;
       longFired = false;
       window.clearTimeout(longTimer);
       longTimer = window.setTimeout(() => {
         longFired = true;
         if (this.spec.kind === 'produce' && this.queuedCount(it.id) > 0) this.ctrl.produce(it.id, -1);
-        else this.showTip(it);
+        else {
+          touchTip = true;
+          this.showTip(it);
+        }
       }, LONG_MS);
     });
-    const clear = (): void => window.clearTimeout(longTimer);
+    const clear = (): void => {
+      window.clearTimeout(longTimer);
+      if (touchTip) {
+        touchTip = false;
+        this.tip.hide();
+      }
+    };
     b.addEventListener('pointerup', clear);
     b.addEventListener('pointercancel', clear);
     b.addEventListener('pointerleave', (e) => {
@@ -179,7 +193,10 @@ export class BuildPanel {
       this.hoverId = it.id;
       this.showTip(it);
     });
-    b.addEventListener('focus', () => this.showTip(it));
+    // faqat klaviatura fokusida (sensorda bosish ham fokus beradi — u yerda maslahat bosib turilgandagina)
+    b.addEventListener('focus', () => {
+      if (b.matches(':focus-visible')) this.showTip(it);
+    });
     b.addEventListener('blur', () => {
       if (this.hoverId !== it.id) this.tip.hide();
     });

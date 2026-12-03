@@ -51,6 +51,7 @@ export class Hud {
   private sidebar: HTMLElement;
   private drawerBtn: HTMLButtonElement;
   private modeChip: HTMLElement;
+  private modeBtnText: HTMLElement;
   private modeText: HTMLElement;
   private placeBar: HTMLElement;
 
@@ -121,11 +122,12 @@ export class Hud {
 
     // ---- rejim chipi
     this.modeText = h('span', null);
+    this.modeBtnText = h('span', null, 'Bekor');
     this.modeChip = h(
       'div',
       { class: 'modechip', hidden: true, role: 'status' },
       this.modeText,
-      h('button', { class: 'chip-btn', type: 'button', onclick: () => this.ctrl.cancelMode() }, 'Bekor', h('kbd', null, 'Esc')),
+      h('button', { class: 'chip-btn', type: 'button', onclick: () => this.ctrl.cancelMode() }, this.modeBtnText, h('kbd', null, 'Esc')),
     );
 
     // ---- sensor boshqaruvlari
@@ -133,6 +135,8 @@ export class Hud {
       'div',
       { class: 'placebar', hidden: true },
       h('button', { class: 'btn btn-primary', type: 'button', onclick: () => this.ctrl.confirmPlacement(false) }, 'Qurish'),
+      // qurib, rejimda qoladi — keyingi nusxani darhol joylash (klaviaturadagi Shift+bosish o'rnida)
+      h('button', { class: 'btn', type: 'button', 'aria-label': "Qurish va yana qo'yish", onclick: () => this.ctrl.confirmPlacement(true) }, 'Qurish +'),
       h('button', { class: 'btn', type: 'button', onclick: () => this.ctrl.cancelMode() }, 'Bekor'),
     );
 
@@ -153,6 +157,7 @@ export class Hud {
         ),
       ),
       this.tooltip.root,
+      this.sel.detail,
     );
 
     // Keng ekranda va telefon landscape'da tanlov paneli o'ng sidebar ichida (minimap ostida); portret/torda — pastda suzuvchi panel
@@ -249,10 +254,12 @@ export class Hud {
     const game = this.ctx.renderer.app.canvas.parentElement;
     if (game) {
       setClass(game, 'cur-target', m.kind === 'target');
-      setClass(game, 'cur-place', m.kind === 'place');
+      setClass(game, 'cur-place', m.kind === 'place' || m.kind === 'spawn');
     }
     this.modeChip.hidden = m.kind === 'none';
-    setText(this.modeText, this.ctrl.modeHint());
+    setText(this.modeText, this.ctrl.modeHint(this.input.lastWasTouch));
+    // patrulda nuqtalar allaqachon yuborilgan: tugma marshrutni yakunlaydi, bekor qilmaydi
+    setText(this.modeBtnText, this.ctrl.patrolInProgress() ? 'Tayyor' : 'Bekor');
     // Tor ekranda: joy tanlash uchun drawer yopiladi
     if (m.kind !== 'none' && this.isNarrow()) this.setDrawer(false);
     this.dirty = true;

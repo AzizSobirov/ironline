@@ -48,6 +48,8 @@ export interface GameSetup {
   /** Xarita o'lchami tile'larda. Standart 80x60. */
   mapW?: number;
   mapH?: number;
+  /** Sinov maydoni (faqat lokal): shtabsiz jamoa mag'lub bo'lmaydi, g'alaba tekshirilmaydi. */
+  sandbox?: boolean;
 }
 
 export interface Player {
@@ -188,7 +190,7 @@ export interface WorldView {
   unitCount(team: number): number;
   readonly unitCap: number;
   /** Bino (defId) ni chap-yuqori tile (tx,ty) ga qo'yish mumkinmi. */
-  canPlace(defId: string, team: number, tx: number, ty: number): boolean;
+  canPlace(defId: string, team: number, tx: number, ty: number, ignoreTech?: boolean): boolean;
   /** Bu jamoa hozir shu ta'rifni qura oladimi (requires bajarilganmi). */
   isUnlocked(defId: string, team: number): boolean;
   /** Ikki jamoa dushmanmi. */

@@ -61,6 +61,7 @@ export function defIcon(defId: string): string {
 /** UI belgilari (tugmalar uchun). */
 export const UI_ICONS = {
   pause: svg('<path d="M8 5v14M16 5v14"/>'),
+  info: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6v.1"/>'),
   fullscreen: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
   fullscreenExit: svg('<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'),
   play: svg('<path d="M7 4.5v15l12-7.5z"/>'),
@@ -72,9 +73,6 @@ export const UI_ICONS = {
   patrol: svg('<path d="M5 8h12l-3-3M19 16H7l3 3"/>'),
   guard: svg('<path d="M12 3 5 6v5.5c0 4.2 2.9 7.8 7 9.5 4.1-1.7 7-5.3 7-9.5V6z"/>'),
   destruct: svg('<circle cx="12" cy="13" r="7"/><path d="M12 6V2.5M14.5 3.5l1.5-1.5M12 10v3.5l2 2"/>'),
-  aggressive: svg('<path d="M4 20 15 9M15 9V4h5v5h-5"/><path d="m4 14 6 6"/>'),
-  hold: svg('<path d="M6 4v16M6 5h11l-2.5 4L17 13H6"/>'),
-  passive: svg('<circle cx="12" cy="12" r="8"/><path d="M8.5 12h7"/>'),
   credits: svg(
     '<circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity="0.18"/><circle cx="12" cy="12" r="6.3" stroke-opacity="0.55" stroke-width="1.1"/><path d="M14.3 9.6a3.2 3.2 0 1 0 0 4.8" stroke-width="1.9"/>',
     ' class="ic-cr"',

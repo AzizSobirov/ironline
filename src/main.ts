@@ -24,6 +24,8 @@ import { FpsGovernor } from './game/fpsgov';
 import { MAPS } from './ui/maps';
 import { GameAudio } from './game/audio';
 import { Stats } from './ui/stats';
+import { SANDBOX_SPEEDS, SandboxPanel } from './ui/sandbox';
+import type { AiLevel } from './sim/types';
 
 const MAX_STEPS_PER_FRAME = 10;
 const SPEEDS = [1, 2, 3];
@@ -68,6 +70,14 @@ async function main(): Promise<void> {
   const nameOf = new Map<number, string>(); // jamoa -> o'yinchi ismi (tarmoq o'yini)
   let chatter = new AiChatter(0);
 
+  // ---- sinov maydoni (sandbox): faqat lokal; sim tiklari orasida dunyoni to'g'ridan-to'g'ri o'zgartiradi
+  let sbPaused = false;
+  let sbSpeed = 1;
+  let sbInfinite = true;
+  let sbSteps = 0; // pauzada bajariladigan tiklar
+  const SB_CREDITS = 999_999;
+  const isSandbox = (): boolean => !!setup?.sandbox && !lock;
+
   const alpha = (): number => (state === 'playing' || (lock && state !== 'menu') ? Math.min(1, acc / TICK_MS) : 1);
 
   // UI modullari uchun kontekst (world faqat o'yin davomida so'raladi)
@@ -103,6 +113,12 @@ async function main(): Promise<void> {
         hud.toasts.show("Tarmoq o'yinida tezlik o'zgarmaydi", 'info', 'net-speed', 2000);
         return;
       }
+      if (isSandbox()) {
+        sbSpeed = SANDBOX_SPEEDS[(SANDBOX_SPEEDS.indexOf(sbSpeed) + 1) % SANDBOX_SPEEDS.length];
+        hud.setSpeed(sbSpeed);
+        sandbox.syncSpeed();
+        return;
+      }
       speedIdx = (speedIdx + 1) % SPEEDS.length;
       hud.setSpeed(SPEEDS[speedIdx]);
     },
@@ -110,6 +126,13 @@ async function main(): Promise<void> {
   const screens = new Screens(
     {
       start: (s, o) => newGame(s, o),
+      sandbox: () => {
+        const m = MAPS.find((x) => x.id === 'field') ?? MAPS[0];
+        newGame(
+          { seed: m.seed, players: [{ team: 0, ai: null }, { team: 1, ai: null }], startCredits: 5000, mapW: m.w, mapH: m.h, sandbox: true },
+          { fog: false },
+        );
+      },
       resume: () => resume(),
       restart: () => {
         if (net) toMenu();
@@ -148,6 +171,67 @@ async function main(): Promise<void> {
   );
   $('app').append(hud.root, screens.root);
 
+  // ---- sandbox asboblar paneli
+  const sandbox = new SandboxPanel(ctx, ctrl, {
+    paused: () => sbPaused,
+    setPaused: (on) => {
+      sbPaused = on;
+      sbSteps = 0;
+      acc = 0;
+    },
+    stepOnce: () => {
+      if (sbPaused) sbSteps++;
+    },
+    speed: () => sbSpeed,
+    setSpeed: (v) => {
+      sbSpeed = v;
+      hud.setSpeed(v);
+    },
+    infinite: () => sbInfinite,
+    setInfinite: (on) => {
+      sbInfinite = on;
+      if (!on && world) world.players[LOCAL_TEAM].credits = Math.min(world.players[LOCAL_TEAM].credits, 5000);
+      hud.markDirty();
+    },
+    fog: () => options.fog,
+    setFog: (on) => {
+      options.fog = on;
+      renderer.setFog(on, LOCAL_TEAM);
+    },
+    enemyAi: () => (world?.players.find((p) => p.team === 1)?.ai ?? null) as AiLevel | null,
+    setEnemyAi: (level) => world?.sandboxSetAi(1, level),
+    remove: (ids) => sandboxRemove(ids),
+    heal: (ids) => {
+      world?.sandboxHeal(ids);
+      hud.markDirty();
+    },
+    clearUnits: (team) => {
+      const w = world;
+      if (!w) return;
+      sandboxRemove(w.entities.filter((e) => e.team === team && !w.isBuilding(e)).map((e) => e.id));
+    },
+  });
+  hud.root.append(sandbox.root);
+
+  function sandboxRemove(ids: number[]): void {
+    const w = world;
+    if (!w || !ids.length) return;
+    const ev = w.sandboxRemove(ids);
+    renderer.addEvents(ev);
+    for (const id of ids) selection.delete(id);
+    if (ctx.inspectId && !w.entityById(ctx.inspectId)) ctx.inspectId = 0;
+    hud.markDirty();
+  }
+
+  ctrl.onSpawn = (defId, team, x, y, tx, ty) => {
+    const w = world;
+    if (!w || !isSandbox()) return;
+    const isB = w.def({ defId } as never).category === 'building';
+    const e = isB ? w.sandboxPlaceBuilding(team, defId, tx, ty) : w.sandboxSpawnUnit(team, defId, x, y);
+    if (!e) hud.toasts.show("Bu yerga qo'yib bo'lmaydi", 'warn', 'sb-noplace', 900);
+    else hud.markDirty();
+  };
+
   // ---- chat (yuqori chap burchak)
   const chat = new Chat({
     send: (text) => {
@@ -185,6 +269,9 @@ async function main(): Promise<void> {
   function newGame(s: GameSetup, o: GameOptions = options): void {
     setup = structuredClone(s);
     options = { ...o };
+    sbPaused = false;
+    sbSteps = 0;
+    if (s.sandbox) sbSpeed = 1;
     if (!lock) setLocalTeam(0);
     world = World.create(structuredClone(s));
     chatter = new AiChatter(s.seed);
@@ -201,14 +288,17 @@ async function main(): Promise<void> {
     input.reset();
 
     // Boshlang'ich kamera: o'z bazamiz
-    const start = world.map.starts[LOCAL_TEAM] ?? { tx: world.map.w / 2, ty: world.map.h / 2 };
+    // (sandbox: xarita markazi — chap panel bazani to'smasin)
+    const center = { tx: world.map.w / 2, ty: world.map.h / 2 };
+    const start = s.sandbox ? center : (world.map.starts[LOCAL_TEAM] ?? center);
     renderer.cam.zoom = window.innerWidth < 800 ? 0.85 : 1.1;
     renderer.cam.cx = (start.tx + 0.5) * TILE_PX;
     renderer.cam.cy = (start.ty + 0.5) * TILE_PX;
     renderer.cam.clamp();
 
     hud.setWorld(world);
-    hud.setSpeed(SPEEDS[speedIdx]);
+    hud.setSpeed(s.sandbox ? sbSpeed : SPEEDS[speedIdx]);
+    sandbox.show(!!s.sandbox && !lock);
     screens.hide();
     hud.show(true);
     audio.setPaused(false);
@@ -242,7 +332,9 @@ async function main(): Promise<void> {
     input.reset();
     ctrl.cancelMode();
     hud.show(false);
+    sandbox.show(false);
     world = null;
+    setup = null;
     selection.clear();
     screens.show('menu');
     startDemo();
@@ -627,6 +719,29 @@ async function main(): Promise<void> {
       }
       // Navbat kelmagan bo'lsa (tarmoq kechikishi) — kutamiz, interpolyatsiya oshib ketmasin
       if (lock && !lock.canStep(w.tick)) acc = Math.min(acc, TICK_MS);
+    } else if (state === 'playing' && isSandbox()) {
+      // Sandbox: pauza / bir tik / kasr tezlik; g'alaba tekshirilmaydi (sim ham tekshirmaydi)
+      input.tick(dt);
+      if (sbInfinite) w.players[LOCAL_TEAM].credits = SB_CREDITS;
+      if (sbPaused) {
+        if (sbSteps > 0) {
+          sbSteps--;
+          step(w);
+          simDt = TICK_MS;
+        }
+        acc = 0;
+      } else {
+        simDt = dt * sbSpeed;
+        acc += simDt;
+        let steps = 0;
+        const max = MAX_STEPS_PER_FRAME * Math.max(1, sbSpeed);
+        while (acc >= TICK_MS && steps < max) {
+          acc -= TICK_MS;
+          steps++;
+          step(w);
+        }
+        if (acc > TICK_MS * MAX_STEPS_PER_FRAME) acc = 0;
+      }
     } else if (state === 'playing') {
       input.tick(dt);
       const speed = SPEEDS[speedIdx];
@@ -648,6 +763,7 @@ async function main(): Promise<void> {
     }
 
     ctrl.frame();
+    sandbox.update();
     chat.frame(dt);
     renderer.update(w, alpha(), selection, LOCAL_TEAM, simDt);
     hud.frame(dt);

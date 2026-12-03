@@ -11,11 +11,16 @@ export type Mode =
   | { kind: 'none' }
   | { kind: 'place'; defId: string; tx: number; ty: number; has: boolean; valid: boolean }
   /** added — shu rejimda patrul marshrutiga qo'shilgan nuqtalar soni (faqat patrul). */
-  | { kind: 'target'; cmd: TargetCmd; added: number };
+  | { kind: 'target'; cmd: TargetCmd; added: number }
+  /** Sinov maydoni: bosilgan joyga istalgan jamoa uchun birlik/bino qo'yish (rejim bosishdan keyin ham saqlanadi). */
+  | { kind: 'spawn'; defId: string; team: number; tx: number; ty: number; has: boolean };
+
+/** Sinov maydoni rejimida bosish: x,y — milli-tile (birlik uchun), tx,ty — bino chap-yuqori tile'i. */
+export type SpawnHandler = (defId: string, team: number, x: number, y: number, tx: number, ty: number) => void;
 
 const TARGET_HINT: Record<TargetCmd, string> = {
   attackMove: 'Hujum-yurish: nuqtani tanlang',
-  patrol: "Patrul: nuqtalarni Shift bilan qo'shing",
+  patrol: 'Patrul: nuqtalarni ketma-ket bosing',
   guard: "Qo'riqlash: o'z ob'ektingizni tanlang",
 };
 
@@ -29,6 +34,8 @@ export class Controller {
   /** Qurish paneli tezkor tugmasi (hud.ts o'rnatadi). */
   panelHotkey: (key: string, shift: boolean) => boolean = () => false;
   panelActive: () => boolean = () => false;
+  /** Sinov maydoni: spawn rejimidagi bosish (main.ts o'rnatadi). */
+  onSpawn: SpawnHandler = () => {};
   /** O'zini portlatish tasdiq kutilmoqda (vaqt belgisi, 0 = yo'q). */
   destructArmedAt = 0;
   /** So'nggi signal joyi (dunyo pikseli) — Space bilan o'tish. */
@@ -94,11 +101,6 @@ export class Controller {
     return this.selFactories().filter((f) => this.world.def(f).builds.some((id) => !getDef(id).upgradeFrom));
   }
 
-  /** Quroli bor (birlik yoki bino) — stance uchun. */
-  selArmed(): Entity[] {
-    return this.selected().filter((e) => !!this.world.def(e).weapon);
-  }
-
   private setSelection(ids: Iterable<number>, additive = false): void {
     const sel = this.ctx.selection;
     if (!additive) sel.clear();
@@ -120,10 +122,12 @@ export class Controller {
     this.setSelection([id]);
   }
 
-  private pick(sx: number, sy: number, touch: boolean, team: number | null): Entity | null {
+  /** tight: faqat tana ustida (kichik zahira) — birliklar tanlanganda yonidagi bo'sh joyga buyruq berish uchun. */
+  private pick(sx: number, sy: number, touch: boolean, team: number | null, tight = false): Entity | null {
     const r = this.ctx.renderer;
     const w = r.cam.screenToWorld(sx, sy);
-    const radius = (touch ? TILE_PX * 1.2 : TILE_PX * 0.7) / Math.max(0.6, r.cam.zoom);
+    const slack = tight ? (touch ? 0.35 : 0.12) : touch ? 1.2 : 0.7;
+    const radius = (TILE_PX * slack) / Math.max(0.6, r.cam.zoom);
     return r.pickEntity(this.world, w.x, w.y, radius, team, this.ctx.alpha());
   }
 
@@ -167,7 +171,7 @@ export class Controller {
 
   setMode(m: Mode): void {
     this.mode = m;
-    if (m.kind !== 'place') this.ctx.renderer.setPlacement(null);
+    if (m.kind !== 'place' && m.kind !== 'spawn') this.ctx.renderer.setPlacement(null);
     if (!(m.kind === 'target' && m.cmd === 'patrol')) this.ctx.renderer.setPatrolPreview(null);
     this.onModeChange();
   }
@@ -191,14 +195,23 @@ export class Controller {
     this.setMode({ kind: 'none' });
   }
 
-  modeHint(): string {
+  modeHint(touch = false): string {
     const m = this.mode;
     if (m.kind === 'target' && m.cmd === 'patrol' && m.added > 0) {
-      return `Patrul: ${m.added + 1}-nuqta · Shift — yana qo'shish, oddiy bosish — yakunlash`;
+      return `Patrul: ${m.added} nuqta · yana bosing — qo'shish, o'ng tugma — tugatish`;
     }
     if (m.kind === 'target') return TARGET_HINT[m.cmd];
-    if (m.kind === 'place') return `${getDef(m.defId).name}: joyni tanlang`;
+    if (m.kind === 'place') {
+      return `${getDef(m.defId).name}: joyni tanlang${touch ? '' : " · Shift — ketma-ket qo'yish"}`;
+    }
+    if (m.kind === 'spawn') return `Sandbox: ${getDef(m.defId).name} — bosib qo'ying${touch ? '' : " · o'ng tugma — tugatish"}`;
     return '';
+  }
+
+  /** Patrul rejimida kamida bitta nuqta qo'yilganmi (unda rejimni yopish "Tayyor" — bekor qilish emas). */
+  patrolInProgress(): boolean {
+    const m = this.mode;
+    return m.kind === 'target' && m.cmd === 'patrol' && m.added > 0;
   }
 
   beginTarget(cmd: TargetCmd): void {
@@ -218,8 +231,44 @@ export class Controller {
   }
 
   /** Arvohni kursor ostiga joylash (footprint markazi kursorda). */
+  /** Sinov maydoni: spawn rejimini boshlash (bir xil ob'ekt qayta tanlansa — o'chadi). */
+  beginSpawn(defId: string, team: number): void {
+    const m = this.mode;
+    if (m.kind === 'spawn' && m.defId === defId && m.team === team) {
+      this.cancelMode();
+      return;
+    }
+    this.setMode({ kind: 'spawn', defId, team, tx: 0, ty: 0, has: false });
+    if (this.hoverPt) this.updateGhost(this.hoverPt.sx, this.hoverPt.sy);
+  }
+
+  /**
+   * Sinov maydoni drag & drop: paneldan sudralayotgan ob'ekt. sx,sy — xarita elementiga nisbatan
+   * (null — kursor xarita ustida emas: arvoh yashiriladi).
+   */
+  dragSpawn(defId: string, team: number, sx: number | null, sy: number | null): void {
+    const m = this.mode;
+    if (m.kind !== 'spawn' || m.defId !== defId || m.team !== team) this.setMode({ kind: 'spawn', defId, team, tx: 0, ty: 0, has: false });
+    if (sx === null || sy === null) {
+      this.ctx.renderer.setPlacement(null);
+      return;
+    }
+    this.updateSpawnGhost(sx, sy);
+  }
+
+  /** Drag & drop tugadi: xaritada bo'lsa — qo'yish; har holda rejim yopiladi. */
+  dropSpawn(sx: number | null, sy: number | null): void {
+    const m = this.mode;
+    if (m.kind === 'spawn' && sx !== null && sy !== null) this.onClick(sx, sy, { shift: false, ctrl: false, alt: false }, false);
+    this.cancelMode();
+  }
+
   private updateGhost(sx: number, sy: number): void {
     const m = this.mode;
+    if (m.kind === 'spawn') {
+      this.updateSpawnGhost(sx, sy);
+      return;
+    }
     if (m.kind !== 'place') return;
     const d = getDef(m.defId);
     const w = this.ctx.renderer.cam.screenToWorld(sx, sy);
@@ -236,6 +285,32 @@ export class Controller {
     m.ty = ty;
     m.has = true;
     this.refreshPlacement();
+  }
+
+  /** Spawn rejimi: bino uchun joylash "arvohi" (texnologiya talabisiz), birlik uchun — yo'q. */
+  private updateSpawnGhost(sx: number, sy: number): void {
+    const m = this.mode;
+    if (m.kind !== 'spawn') return;
+    const d = getDef(m.defId);
+    if (d.category !== 'building') {
+      this.ctx.renderer.setPlacement(null);
+      return;
+    }
+    const w = this.ctx.renderer.cam.screenToWorld(sx, sy);
+    let tx = Math.round(w.x / TILE_PX - d.size / 2);
+    let ty = Math.round(w.y / TILE_PX - d.size / 2);
+    if (d.onResource) {
+      const n = this.freeNodeNear(w.x, w.y, 2);
+      if (n) {
+        tx = n.tx;
+        ty = n.ty;
+      }
+    }
+    m.tx = tx;
+    m.ty = ty;
+    m.has = true;
+    const valid = this.world.canPlace(m.defId, m.team, tx, ty, true);
+    this.ctx.renderer.setPlacement({ defId: m.defId, tx, ty, valid });
   }
 
   /** Joylashtirish to'g'riligini qayta tekshirish (birliklar harakatlanadi). */
@@ -291,11 +366,6 @@ export class Controller {
   stop(): void {
     const ids = this.selUnits().map((e) => e.id);
     if (ids.length) this.ctx.submit({ type: 'stop', ids });
-  }
-
-  setStance(stance: 'aggressive' | 'hold' | 'passive'): void {
-    const ids = this.selArmed().map((e) => e.id);
-    if (ids.length) this.ctx.submit({ type: 'stance', ids, stance });
   }
 
   /** Delete: birinchi bosish — qurollantirish, ikkinchisi (2.5 s ichida) — bajarish. */
@@ -406,7 +476,8 @@ export class Controller {
       return true;
     }
     if (cmd === 'patrol') {
-      // Shift bilan bosilgan har nuqta (va undan keyingi yakuniy nuqta) shu marshrutga qo'shiladi (queued)
+      // Patrul rejimida har bosilgan nuqta shu marshrutga qo'shiladi (Shift shart emas);
+      // rejim o'ng tugma / Esc / "Tayyor" bilan yakunlanadi
       const m = this.mode;
       const added = m.kind === 'target' && m.cmd === 'patrol' ? m.added : 0;
       this.ctx.submit({ type: 'patrol', ids, x: this.milli(p.x), y: this.milli(p.y), queued: queued || added > 0 });
@@ -435,7 +506,7 @@ export class Controller {
     const m = this.mode;
     if (m.kind !== 'target' || m.cmd === 'guard') return false;
     this.execTarget(m.cmd, wx, wy, null, shift);
-    if (!shift) this.cancelMode();
+    if (!shift && m.cmd !== 'patrol') this.cancelMode();
     return true;
   }
 
@@ -566,13 +637,22 @@ export class Controller {
       }
       if (touch) return;
       this.hoverPt = { sx, sy };
-      if (this.mode.kind === 'place') this.updateGhost(sx, sy);
+      if (this.mode.kind === 'place' || this.mode.kind === 'spawn') this.updateGhost(sx, sy);
     },
     key: () => false, // hud.ts o'rnatadi (pauza/menyu holatini biladi)
   };
 
   private onClick(sx: number, sy: number, mods: Mods, touch: boolean): void {
     const m = this.mode;
+    if (m.kind === 'spawn') {
+      this.updateGhost(sx, sy);
+      const wp = this.ctx.renderer.cam.screenToWorld(sx, sy);
+      const p = this.clampWorld(wp.x, wp.y);
+      this.onSpawn(m.defId, m.team, this.milli(p.x), this.milli(p.y), m.tx, m.ty);
+      // bino qo'yilgach joy band — arvoh rangini yangilaymiz
+      this.updateGhost(sx, sy);
+      return;
+    }
     if (m.kind === 'place') {
       if (touch) this.updateGhost(sx, sy); // sensor: avval joylash, keyin "Qurish" tugmasi
       else {
@@ -585,11 +665,13 @@ export class Controller {
       const wp = this.ctx.renderer.cam.screenToWorld(sx, sy);
       const target = this.pick(sx, sy, touch, null);
       const done = this.execTarget(m.cmd, wp.x, wp.y, target, mods.shift);
-      if (done && !mods.shift) this.cancelMode();
+      if (done && !mods.shift && m.cmd !== 'patrol') this.cancelMode();
       return;
     }
 
-    const own = this.pick(sx, sy, touch, LOCAL_TEAM);
+    // Birliklar tanlangan bo'lsa, o'z birligini faqat aniq ustidan bosilganda tanlaymiz —
+    // aks holda yonidagi joyni bosish (yurish buyrug'i) qo'shni birlikni tanlab qo'yardi.
+    const own = this.pick(sx, sy, touch, LOCAL_TEAM, this.selUnits().length > 0);
     if (own) {
       // Qurilayotgan/shikastlangan o'z binosi yoki (faqat quruvchilar tanlangan bo'lsa) shikastlangan
       // birligini bosish — quruvchilar ta'mirlaydi
