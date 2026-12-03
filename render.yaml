@@ -1,8 +1,11 @@
 # Render Blueprint: multiplayer relay server (WebSocket). Render beradigan URL: wss://<nom>.onrender.com
+# Region: Frankfurt — O'rta Osiyo/Yevropa o'yinchilariga eng yaqin (Oregon'da ping ~400 ms edi).
+# Render mavjud servisning regionini o'zgartira olmaydi, shuning uchun nom yangi: blueprint yangi servis yaratadi.
 services:
   - type: web
-    name: ironline-relay
+    name: ironline-relay-eu
     runtime: node
+    region: frankfurt
     plan: free
     buildCommand: npm ci --include=dev
     startCommand: npx tsx server/relay.ts
