@@ -1,5 +1,5 @@
 // Menyu ekranlari: bosh menyu, o'yin sozlash, sozlamalar, qo'llanma, pauza, yakun.
-import { MAPS, drawPreview } from './maps';
+import { MAPS, drawPreview, fitMapIndex } from './maps';
 import type { AiLevel, GameSetup } from '../sim/types';
 import { getDef } from '../sim/defs';
 import { fmtNum, fmtTime, h } from './dom';
@@ -58,6 +58,12 @@ export const LEVELS: { id: AiLevel; label: string }[] = [
   { id: 'hard', label: 'Qiyin' },
 ];
 export const CREDITS = [1000, 2000, 5000];
+/** Jamoalar rejimidagi ittifoqlar. */
+export const ALLIES = [
+  { id: 0, label: 'A' },
+  { id: 1, label: 'B' },
+  { id: 2, label: 'C' },
+];
 
 
 /** Segmentli tanlov (radio guruh semantikasi bilan). */
@@ -109,8 +115,11 @@ export interface MapPicker {
 
 /** Xarita tanlash: katta preview (nomi, o'lchami, tavsifi) + ixcham xaritalar to'ri. */
 export function mapPicker(initial: number, players: number, onPick: (idx: number) => void): MapPicker {
-  let cur = Math.max(0, Math.min(MAPS.length - 1, initial));
   let n = players;
+  const init = Math.max(0, Math.min(MAPS.length - 1, initial));
+  let cur = fitMapIndex(init, n);
+  // boshlang'ich xarita o'yinchilar soniga sig'masa — tanlov egasiga ham xabar beramiz
+  if (cur !== init) queueMicrotask(() => onPick(cur));
   const big = h('canvas', { class: 'map-big', width: 560, height: 400, 'aria-hidden': 'true' }) as HTMLCanvasElement;
   const name = h('h3', { class: 'map-big-name' });
   const size = h('span', { class: 'map-big-size mono' });
@@ -123,15 +132,18 @@ export function mapPicker(initial: number, players: number, onPick: (idx: number
     const m = MAPS[cur];
     cards.forEach((b, i) => {
       const on = i === cur;
+      const fits = MAPS[i].maxPlayers >= n;
       b.classList.toggle('on', on);
+      b.disabled = !fits;
+      b.title = fits ? '' : `Ko'pi bilan ${MAPS[i].maxPlayers} o'yinchi`;
       b.setAttribute('aria-checked', on ? 'true' : 'false');
     });
-    drawPreview(big, m, n);
+    drawPreview(big, m, Math.min(n, m.maxPlayers));
     name.textContent = m.name;
-    size.textContent = `${m.w}×${m.h}`;
+    size.textContent = `${m.w}×${m.h} · ${m.maxPlayers} o'yinchigacha`;
     desc.textContent = m.desc;
   };
-  const drawThumbs = (): void => MAPS.forEach((m, i) => drawPreview(thumbs[i], m, n));
+  const drawThumbs = (): void => MAPS.forEach((m, i) => drawPreview(thumbs[i], m, Math.min(n, m.maxPlayers)));
 
   MAPS.forEach((m, i) => {
     const cv = h('canvas', { class: 'map-thumb', width: 112, height: 80 }) as HTMLCanvasElement;
@@ -152,7 +164,9 @@ export function mapPicker(initial: number, players: number, onPick: (idx: number
       if (!d) return;
       e.preventDefault();
       e.stopPropagation();
-      const j = (i + d + MAPS.length) % MAPS.length;
+      let j = i;
+      do j = (j + d + MAPS.length) % MAPS.length;
+      while (j !== i && MAPS[j].maxPlayers < n);
       cards[j].focus();
       cards[j].click();
     });
@@ -179,6 +193,12 @@ export function mapPicker(initial: number, players: number, onPick: (idx: number
     setPlayers(v: number): void {
       if (v === n) return;
       n = v;
+      // tanlangan xarita endi sig'masa — mos keladigan birinchisiga o'tamiz
+      const fit = fitMapIndex(cur, n);
+      if (fit !== cur) {
+        cur = fit;
+        onPick(cur);
+      }
       drawThumbs();
       sync();
     },
@@ -189,7 +209,13 @@ export class Screens {
   readonly root: HTMLElement;
   current: ScreenName | null = null;
   private back: ScreenName = 'menu';
-  private setup = { opponents: 1, levels: ['normal', 'normal', 'normal'] as AiLevel[], credits: 2000, mapId: MAPS[0].id, fog: true };
+  private setup = {
+    opponents: 1,
+    /** Jamoalar rejimi: o'yinchilar ittifoqlarga bo'linadi (aks holda har kim o'zi uchun). */
+    teams: false,
+    /** Ittifoq (0 — siz, 1.. — raqiblar). Standart: chap tomon (A) va o'ng tomon (B) — boshlang'ich joylarga mos. */
+    allies: [0, 1, 0, 1, 0, 1],
+    levels: ['normal', 'normal', 'normal', 'normal', 'normal'] as AiLevel[], credits: 2000, mapId: MAPS[0].id, fog: true };
   private verifyLine: HTMLElement | null = null;
   private lobbyView: LobbyView = { status: 'idle', myId: -1, rooms: [], lobby: null };
   private lobbyUi: LobbyUi | null = null;
@@ -403,27 +429,52 @@ export class Screens {
   private setupScreen(): HTMLElement {
     const s = this.setup;
     const oppRows = h('div', { class: 'opp-rows' });
+    const teamHint = h('p', { class: 'field-hint team-hint', role: 'status' });
+    const startBtn = h('button', { class: 'btn btn-primary', type: 'button', 'data-autofocus': true }, 'Boshlash') as HTMLButtonElement;
+    /** Jamoalar rejimida kamida ikki xil ittifoq bo'lishi shart. */
+    const validate = (): void => {
+      const used = new Set(s.allies.slice(0, s.opponents + 1));
+      const bad = s.teams && used.size < 2;
+      startBtn.disabled = bad;
+      teamHint.textContent = !s.teams
+        ? ''
+        : bad
+          ? "Hamma bitta jamoada — kamida ikki jamoa bo'lsin."
+          : "Bir jamoadagilar bir-biriga hujum qilmaydi, ko'rish maydonini bo'lishadi va bir-birining birliklarini boshqara oladi (yo'q qila olmaydi).";
+    };
+    const teamSeg = (i: number, who: string): HTMLElement => {
+      const el = segmented(`${who}: jamoa`, ALLIES, s.allies[i], (v) => {
+        s.allies[i] = v;
+        validate();
+      });
+      el.classList.add('seg-team');
+      return el;
+    };
     const renderOpps = (): void => {
       oppRows.replaceChildren(
         h(
           'div',
           { class: 'opp-row opp-you' },
           h('span', { class: 'opp-swatch', 'data-team': '0', 'aria-hidden': 'true' }),
+          s.teams ? teamSeg(0, 'Siz') : null,
           h('span', { class: 'opp-name' }, 'Siz'),
-          h('span', { class: 'opp-note' }, "Ko'k jamoa"),
+          s.teams ? null : h('span', { class: 'opp-note' }, "Ko'k jamoa"),
         ),
       );
       for (let i = 0; i < s.opponents; i++) {
+        const name = s.teams && s.allies[i + 1] === s.allies[0] ? `Ittifoqchi ${i + 1}` : `Raqib ${i + 1}`;
         oppRows.append(
           h(
             'div',
             { class: 'opp-row' },
             h('span', { class: 'opp-swatch', 'data-team': String(i + 1), 'aria-hidden': 'true' }),
-            h('span', { class: 'opp-name' }, `Raqib ${i + 1}`),
-            segmented(`Raqib ${i + 1} darajasi`, LEVELS, s.levels[i], (v) => (s.levels[i] = v)),
+            s.teams ? teamSeg(i + 1, `AI ${i + 1}`) : null,
+            h('span', { class: 'opp-name' }, s.teams ? `AI ${i + 1}` : name),
+            segmented(`AI ${i + 1} darajasi`, LEVELS, s.levels[i], (v) => (s.levels[i] = v)),
           ),
         );
       }
+      validate();
     };
     renderOpps();
 
@@ -435,11 +486,14 @@ export class Screens {
     );
 
     const start = (): void => {
+      if (startBtn.disabled) return;
       const players: GameSetup['players'] = [{ team: 0, ai: null }];
-      for (let i = 0; i < s.opponents; i++) players.push({ team: i + 1, ai: s.levels[i] });
+      if (s.teams) players[0].ally = s.allies[0];
+      for (let i = 0; i < s.opponents; i++) players.push({ team: i + 1, ai: s.levels[i], ...(s.teams ? { ally: s.allies[i + 1] } : {}) });
       const m = MAPS.find((x) => x.id === s.mapId) ?? MAPS[0];
-      this.handlers.start({ seed: m.seed, players, startCredits: s.credits, mapW: m.w, mapH: m.h }, { fog: s.fog });
+      this.handlers.start({ seed: m.seed, players, startCredits: s.credits, mapW: m.w, mapH: m.h, mapWater: m.water }, { fog: s.fog });
     };
+    startBtn.addEventListener('click', start);
 
     return h(
       'div',
@@ -455,7 +509,7 @@ export class Screens {
             'Raqiblar soni',
             segmented(
               'Raqiblar soni',
-              [1, 2, 3].map((n) => ({ id: n, label: String(n) })),
+              [1, 2, 3, 4, 5].map((n) => ({ id: n, label: String(n) })),
               s.opponents,
               (v) => {
                 s.opponents = v;
@@ -464,7 +518,22 @@ export class Screens {
               },
             ),
           ),
-          field('Ishtirokchilar va daraja', oppRows),
+          field(
+            'Rejim',
+            segmented(
+              "O'yin rejimi",
+              [
+                { id: 'ffa', label: "Har kim o'zi uchun" },
+                { id: 'teams', label: 'Jamoalar' },
+              ],
+              s.teams ? 'teams' : 'ffa',
+              (v) => {
+                s.teams = v === 'teams';
+                renderOpps();
+              },
+            ),
+          ),
+          field('Ishtirokchilar va daraja', h('div', null, oppRows, teamHint)),
           field(
             "Boshlang'ich kredit",
             segmented(
@@ -494,7 +563,7 @@ export class Screens {
         'div',
         { class: 'screen-actions' },
         h('button', { class: 'btn', type: 'button', onclick: () => this.show('menu') }, 'Orqaga'),
-        h('button', { class: 'btn btn-primary', type: 'button', 'data-autofocus': true, onclick: start }, 'Boshlash'),
+        startBtn,
       ),
     );
   }
@@ -608,6 +677,7 @@ export class Screens {
       ['P', "Patrul marshruti: nuqtalarni ketma-ket bosing, o'ng tugma yoki Esc — tugatish. Birliklar aylana bo'ylab yuradi"],
       ['Transportni bosish', "Tanlangan yer texnikasi yuk samolyotiga chiqadi; U — yukni tanlangan joyga tushirish"],
       ['L', 'Atom stansiyasi tanlanganda: raketani nishonga uchirish'],
+      ['Kartani sudrash', "Qurish panelidagi binoni xaritaga sudrang — o'sha joyga quriladi; tayyor atom raketani sudrang — nishonga uchadi"],
       ['Delete ×2', "O'zini portlatish"],
       ['Ctrl + 1..9', 'Guruh tayinlash; 1..9 — tanlash, ikki marta — kamera'],
       ['Space', "So'nggi signalga o'tish"],
@@ -630,7 +700,11 @@ export class Screens {
       ['Artilleriya', "Ko'rishidan uzoqqa otadi, lekin faqat jamoangiz ko'rib turgan nishonga — oldinga razvedka yuboring"],
       ['Lazer qalqon', "Lazer turret va qalqon tanki dushman snaryad va raketalarini havoda urib tushiradi; atom raketaga qarshi bir nechtasi kerak"],
       ['Atom raketa', "Tajriba markazidan keyin Atom stansiyasini quring; raketa ~60 s da tayyorlanadi, nishon doirasini hamma ko'radi"],
+      ['Atomga qarshi mudofaa', `Tutuvchi raketalar ishlab chiqaradi (zaxira ${getDef('anti_nuke').stockMax}). ${getDef('anti_nuke').weapon!.range / 1000} katak radiusga tushadigan atomni avtomatik urib tushiradi: bitta raketa — bitta atom`],
       ['Binolarga ×', "Artilleriya, bombardimonchi va olovli tank binolarga ko'proq, vertolyotlar kamroq zarar beradi"],
+      ['Kema zavodi', "Dengizli xaritalarda (Ko'rfaz, Arxipelag): quruvchi qirg'oq yonidagi suvga quradi. T1 — patrul kateri, fregat; T2 — esminets; T3 (Tajriba markazi bilan) — raketa kreyseri, linkor"],
+      ['Jamoalar', "Yangi o'yin yoki lobbida \"Jamoalar\" rejimi: har o'yinchiga A/B/C jamoa. Ittifoqdoshlar bir-biriga hujum qilmaydi, ko'rishni bo'lishadi, bir-birining birliklarini tanlab buyruq bera oladi, lekin yo'q qila olmaydi. Oxirgi tirik qolgan jamoa yutadi"],
+      ["6 o'yinchi", "Katta front, Katta materik va Arxipelag xaritalarida 6 tagacha o'yinchi (AI yoki tarmoqda odam)"],
     ];
     const table = (title: string, data: [string, string][]): HTMLElement =>
       h(
@@ -678,6 +752,7 @@ export class Screens {
         { class: 'stack' },
         h('button', { class: 'btn btn-primary btn-lg', type: 'button', 'data-autofocus': true, onclick: () => this.handlers.resume() }, 'Davom etish'),
         h('button', { class: 'btn btn-lg', type: 'button', onclick: () => this.handlers.restart() }, 'Qayta boshlash'),
+        h('button', { class: 'btn btn-lg', type: 'button', onclick: () => this.show('help') }, "Qo'llanma"),
         h('button', { class: 'btn btn-lg', type: 'button', onclick: () => this.show('settings') }, 'Sozlamalar'),
         h('button', { class: 'btn btn-lg', type: 'button', onclick: verify }, 'Determinizmni tekshirish'),
         this.verifyLine,

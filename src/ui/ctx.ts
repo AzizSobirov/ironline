@@ -11,7 +11,7 @@ export function setLocalTeam(team: number): void {
 }
 
 /** Jamoa ranglari (minimap, belgilar) — render/palette.ts TEAM_MAIN bilan bir xil tartib. */
-export const TEAM_CSS = ['#4aa3ff', '#ff5a4a', '#5fd36a', '#f2c84b'];
+export const TEAM_CSS = ['#4aa3ff', '#ff5a4a', '#5fd36a', '#f2c84b', '#b07cff', '#ff9436'];
 
 /** Sim tik davomiyligi (ms) — sim/world dagi TICK_MS bilan bir xil (20 tik/s). */
 export const TICKS_PER_SEC = 20;

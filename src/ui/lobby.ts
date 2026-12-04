@@ -3,7 +3,7 @@
 import { MAPS } from './maps';
 import type { AiLevel } from '../sim/types';
 import { fmtNum, h } from './dom';
-import { CREDITS, LEVELS, field, mapPicker, segmented, type ScreenHandlers } from './screens';
+import { ALLIES, CREDITS, LEVELS, field, mapPicker, segmented, type ScreenHandlers } from './screens';
 import { MAX_PLAYERS, ROOM_NAME_MAX, type LobbyConfig, type RoomInfo, type ServerMsg } from '../net/protocol';
 import { defaultServerAddr } from '../net/client';
 
@@ -217,7 +217,7 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
     let cfg: LobbyConfig = lob.config ?? defaultLobbyConfig();
     if (isHost) {
       // Xost: sozlama hali yo'q yoki odamlar ko'payib joy qolmagan bo'lsa — tuzatib yuboramiz
-      const maxAi = Math.max(0, MAX_PLAYERS - humans);
+      const maxAi = Math.max(0, Math.min(MAX_PLAYERS, (MAPS[cfg.mapIndex] ?? MAPS[0]).maxPlayers) - humans);
       if (!lob.config || cfg.ai.length > maxAi) {
         cfg = { ...cfg, ai: cfg.ai.slice(0, maxAi) };
         view = { ...view, lobby: { ...lob, config: cfg } };
@@ -232,6 +232,17 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
     const active = document.activeElement as HTMLElement | null;
     const focusIdx = active && room.contains(active) ? focusables().indexOf(active) : -1;
 
+    // Jamoalar rejimi: har qator yonida ittifoq (xost — tanlaydi, boshqalar — ko'radi)
+    const humanAlly = (team: number): number => cfg.allies?.[team] ?? team % 2;
+    const aiAlly = (i: number): number => cfg.aiAllies?.[i] ?? (humans + i) % 2;
+    const allyCtl = (value: number, who: string, set: (v: number) => void): HTMLElement | null => {
+      if (!cfg.teams) return null;
+      if (!isHost) return h('span', { class: 'lobby-badge mono' }, `Jamoa ${ALLIES[value]?.label ?? '?'}`);
+      const el = segmented(`${who}: jamoa`, ALLIES, value, set);
+      el.classList.add('seg-team');
+      return el;
+    };
+
     // O'yinchilar ro'yxati
     const rows = h('div', { class: 'opp-rows' });
     const sorted = [...lob.players].sort((a, b) => a.team - b.team);
@@ -241,6 +252,11 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
           'div',
           { class: 'opp-row' },
           h('span', { class: 'opp-swatch', 'data-team': String(p.team), 'aria-hidden': 'true' }),
+          allyCtl(humanAlly(p.team), p.name, (v) => {
+            const allies = Array.from({ length: MAX_PLAYERS }, (_, t) => humanAlly(t));
+            allies[p.team] = v;
+            sendConfig({ ...cfg, allies });
+          }),
           h('span', { class: 'opp-name' }, p.name),
           p.id === view.myId ? h('span', { class: 'lobby-you' }, '(siz)') : null,
           p.id === lob.hostId ? h('span', { class: 'lobby-badge mono' }, 'Xost') : null,
@@ -249,12 +265,18 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
     }
     cfg.ai.forEach((lvl, i) => {
       const team = humans + i;
+      const allyEl = allyCtl(aiAlly(i), `AI ${i + 1}`, (v) => {
+        const aiAllies = cfg.ai.map((_, j) => aiAlly(j));
+        aiAllies[i] = v;
+        sendConfig({ ...cfg, aiAllies });
+      });
       const levelLabel = LEVELS.find((l) => l.id === lvl)?.label ?? lvl;
       rows.append(
         h(
           'div',
           { class: 'opp-row' },
           h('span', { class: 'opp-swatch', 'data-team': String(team), 'aria-hidden': 'true' }),
+          allyEl,
           h('span', { class: 'opp-name' }, `AI ${i + 1}`),
           isHost
             ? segmented(`AI ${i + 1} darajasi`, LEVELS, lvl as AiLevel, (v) => {
@@ -270,7 +292,8 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
                   class: 'btn btn-quiet',
                   type: 'button',
                   'aria-label': `AI ${i + 1} ni olib tashlash`,
-                  onclick: () => sendConfig({ ...cfg, ai: cfg.ai.filter((_, j) => j !== i) }),
+                  onclick: () =>
+                    sendConfig({ ...cfg, ai: cfg.ai.filter((_, j) => j !== i), aiAllies: cfg.ai.map((_, j) => aiAlly(j)).filter((_, j) => j !== i) }),
                 },
                 'Olib tashlash',
               )
@@ -278,7 +301,7 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
         ),
       );
     });
-    if (isHost && total < MAX_PLAYERS) {
+    if (isHost && total < Math.min(MAX_PLAYERS, map.maxPlayers)) {
       rows.append(
         h(
           'div',
@@ -290,7 +313,7 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
 
     const parts: HTMLElement[] = [];
     if (view.error) parts.push(h('p', { class: 'net-error', role: 'alert' }, view.error));
-    const playersField = field(`O'yinchilar (${total}/${MAX_PLAYERS})`, rows);
+    const playersField = field(`O'yinchilar (${total}/${Math.min(MAX_PLAYERS, map.maxPlayers)})`, rows);
 
     if (isHost) {
       const picker = mapPicker(cfg.mapIndex, Math.max(1, total), (idx) => {
@@ -303,6 +326,18 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
           h(
             'div',
             { class: 'setup-left' },
+            field(
+              'Rejim',
+              segmented(
+                "O'yin rejimi",
+                [
+                  { id: 'ffa', label: "Har kim o'zi uchun" },
+                  { id: 'teams', label: 'Jamoalar' },
+                ],
+                cfg.teams ? 'teams' : 'ffa',
+                (v) => sendConfig({ ...cfg, teams: v === 'teams' }),
+              ),
+            ),
             playersField,
             field(
               "Boshlang'ich kredit",
@@ -335,6 +370,7 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
         ['Xarita', `${map.name} · ${map.w}×${map.h}`],
         ["Boshlang'ich kredit", fmtNum(cfg.startCredits)],
         ['Tuman', cfg.fog ? 'Yoqilgan' : "O'chirilgan"],
+        ['Rejim', cfg.teams ? 'Jamoalar' : "Har kim o'zi uchun"],
         ['AI raqiblar', String(cfg.ai.length)],
       ];
       parts.push(
@@ -344,7 +380,10 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
       );
     }
 
-    const canStart = total >= 2 && !lob.inGame;
+    // jamoalar rejimida kamida ikki xil ittifoq
+    const allySet = new Set([...sorted.map((p) => humanAlly(p.team)), ...cfg.ai.map((_, i) => aiAlly(i))]);
+    const teamsOk = !cfg.teams || allySet.size >= 2;
+    const canStart = total >= 2 && !lob.inGame && teamsOk;
     parts.push(
       h(
         'div',
@@ -353,7 +392,13 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
         isHost
           ? h(
               'button',
-              { class: 'btn btn-primary', type: 'button', disabled: !canStart, title: total < 2 ? 'Kamida 2 ishtirokchi kerak' : undefined, onclick: () => handlers.netStart() },
+              {
+                class: 'btn btn-primary',
+                type: 'button',
+                disabled: !canStart,
+                title: total < 2 ? 'Kamida 2 ishtirokchi kerak' : !teamsOk ? "Kamida ikki jamoa bo'lsin" : undefined,
+                onclick: () => handlers.netStart(),
+              },
               'Boshlash',
             )
           : null,

@@ -63,6 +63,7 @@ describe('buildNetSetup', () => {
       seed: m.seed,
       mapW: m.w,
       mapH: m.h,
+      mapWater: m.water,
       startCredits: 5000,
       players: [
         { team: 0, ai: null },
@@ -73,11 +74,14 @@ describe('buildNetSetup', () => {
     expect(opts).toEqual({ fog: false });
   });
 
-  it('MAX_PLAYERS bilan cheklanadi, mapIndex clamp qilinadi', () => {
-    const cfg = { ...defaultLobbyConfig(), mapIndex: 99, ai: ['easy', 'easy', 'easy'] as Array<'easy'> };
+  it('MAX_PLAYERS va xarita sig\'imi bilan cheklanadi, mapIndex clamp qilinadi', () => {
+    const cfg = { ...defaultLobbyConfig(), mapIndex: 99, ai: ['easy', 'easy', 'easy', 'easy', 'easy'] as Array<'easy'> };
     const { setup } = buildNetSetup(cfg, humans(3));
     expect(setup.players.length).toBe(MAX_PLAYERS);
-    expect(setup.players.map((p) => p.team)).toEqual([0, 1, 2, 3]);
+    expect(setup.players.map((p) => p.team)).toEqual([0, 1, 2, 3, 4, 5]);
+    // 4 o'yinchilik xarita: AI'lar sig'imdan oshmaydi
+    const small = buildNetSetup({ ...cfg, mapIndex: 0 }, humans(3)).setup;
+    expect(small.players.length).toBe(MAPS[0].maxPlayers);
     expect(setup.seed).toBe(MAPS[MAPS.length - 1].seed);
     const neg = buildNetSetup({ ...defaultLobbyConfig(), mapIndex: -3 }, humans(2)).setup;
     expect(neg.seed).toBe(MAPS[0].seed);

@@ -128,9 +128,10 @@ async function main(): Promise<void> {
     {
       start: (s, o) => newGame(s, o),
       sandbox: () => {
-        const m = MAPS.find((x) => x.id === 'field') ?? MAPS[0];
+        // dengizli xarita: quruqlik ham, kema zavodi ham sinab ko'rsa bo'ladi
+        const m = MAPS.find((x) => x.id === 'gulf') ?? MAPS[0];
         newGame(
-          { seed: m.seed, players: [{ team: 0, ai: null }, { team: 1, ai: null }], startCredits: 5000, mapW: m.w, mapH: m.h, sandbox: true },
+          { seed: m.seed, players: [{ team: 0, ai: null }, { team: 1, ai: null }], startCredits: 5000, mapW: m.w, mapH: m.h, mapWater: m.water, sandbox: true },
           { fog: false },
         );
       },
@@ -548,7 +549,7 @@ async function main(): Promise<void> {
       const me = w.players[LOCAL_TEAM];
       hud.toasts.show(`O'yinga qaytdingiz (${Math.round(performance.now() - t0)} ms)`, 'ok', 'rejoin', 3000);
       sys("O'yinga qaytdingiz");
-      if ((me && !me.alive) || w.winner >= 0) endGame(w.winner === LOCAL_TEAM || (w.winner < 0 && !!me?.alive));
+      if ((me && !me.alive) || w.winner >= 0) endGame((w.winner >= 0 && !w.isEnemy(LOCAL_TEAM, w.winner)) || (w.winner < 0 && !!me?.alive));
     };
     chunk();
   }
@@ -630,6 +631,7 @@ async function main(): Promise<void> {
       startCredits: 5000,
       mapW: m.w,
       mapH: m.h,
+      mapWater: m.water,
     });
     // Jang tezroq boshlansin: bir oz oldinga o'tkazib yuboramiz
     for (let i = 0; i < 20 * 90; i++) demo.step([]);
@@ -715,7 +717,7 @@ async function main(): Promise<void> {
         step(w);
         const me = w.players[LOCAL_TEAM];
         if (state !== 'ended' && ((me && !me.alive) || w.winner >= 0)) {
-          endGame(w.winner === LOCAL_TEAM || (w.winner < 0 && !!me?.alive));
+          endGame((w.winner >= 0 && !w.isEnemy(LOCAL_TEAM, w.winner)) || (w.winner < 0 && !!me?.alive));
         }
       }
       // Navbat kelmagan bo'lsa (tarmoq kechikishi) — kutamiz, interpolyatsiya oshib ketmasin
@@ -755,7 +757,7 @@ async function main(): Promise<void> {
         step(w);
         const me = w.players[LOCAL_TEAM];
         if ((me && !me.alive) || w.winner >= 0) {
-          endGame(w.winner === LOCAL_TEAM || (w.winner < 0 && !!me?.alive));
+          endGame((w.winner >= 0 && !w.isEnemy(LOCAL_TEAM, w.winner)) || (w.winner < 0 && !!me?.alive));
           break;
         }
       }
@@ -778,7 +780,7 @@ async function main(): Promise<void> {
     for (let i = 0; i < 40 && lock && lock.canStep(w.tick); i++) {
       step(w);
       const me = w.players[LOCAL_TEAM];
-      if (state !== 'ended' && ((me && !me.alive) || w.winner >= 0)) endGame(w.winner === LOCAL_TEAM || (w.winner < 0 && !!me?.alive));
+      if (state !== 'ended' && ((me && !me.alive) || w.winner >= 0)) endGame((w.winner >= 0 && !w.isEnemy(LOCAL_TEAM, w.winner)) || (w.winner < 0 && !!me?.alive));
     }
   });
   const syncBgClock = (): void => {
@@ -817,6 +819,7 @@ async function main(): Promise<void> {
           startCredits: s?.startCredits ?? 2000,
           mapW: s?.mapW,
           mapH: s?.mapH,
+          mapWater: s?.mapWater,
         },
         { fog: s?.fog ?? true },
       ),

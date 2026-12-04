@@ -72,11 +72,16 @@ export class Controller {
     return this.ctx.world;
   }
 
+  /** Boshqarsa bo'ladimi: o'ziniki yoki ittifoqdoshniki. */
+  private controllable(e: Entity): boolean {
+    return e.team === LOCAL_TEAM || !this.world.isEnemy(LOCAL_TEAM, e.team);
+  }
+
   selected(): Entity[] {
     const out: Entity[] = [];
     for (const id of this.ctx.selection) {
       const e = this.world.entityById(id);
-      if (e && e.team === LOCAL_TEAM) out.push(e);
+      if (e && this.controllable(e)) out.push(e);
     }
     return out;
   }
@@ -108,9 +113,9 @@ export class Controller {
     return this.selUnits().filter((e) => this.world.def(e).capacity > 0);
   }
 
-  /** Tanlangan tayyor atom stansiyalari. */
+  /** Tanlangan atom stansiyalari (atomga qarshi mudofaa emas — u o'zi uchiradi). */
   selSilos(): Entity[] {
-    return this.selFactories().filter((e) => this.world.def(e).stockMax > 0);
+    return this.selFactories().filter((e) => this.world.def(e).builds.includes('nuke'));
   }
 
   private setSelection(ids: Iterable<number>, additive = false): void {
@@ -286,6 +291,30 @@ export class Controller {
     this.cancelMode();
   }
 
+  /**
+   * Qurish/ishlab chiqarish panelidan xaritaga sudrash: bino kartasi — qurish arvohi, atom raketa — uchirish
+   * nishoni. sx,sy — xarita elementiga nisbatan (null — kursor xarita ustida emas).
+   */
+  dragFromPanel(defId: string, sx: number | null, sy: number | null): void {
+    const missile = getDef(defId).category === 'missile';
+    const m = this.mode;
+    if (missile) {
+      if (m.kind !== 'target' || m.cmd !== 'launch') this.beginTarget('launch');
+    } else if (m.kind !== 'place' || m.defId !== defId) this.beginPlacement(defId);
+    if (sx === null || sy === null) {
+      if (this.mode.kind === 'place') this.ctx.renderer.setPlacement(null);
+      return;
+    }
+    this.updateGhost(sx, sy);
+  }
+
+  /** Paneldan sudrash tugadi: xaritada bo'lsa — qurish / uchirish; har holda rejim yopiladi. */
+  dropFromPanel(sx: number | null, sy: number | null): void {
+    const panelMode = (): boolean => this.mode.kind === 'place' || (this.mode.kind === 'target' && this.mode.cmd === 'launch');
+    if (panelMode() && sx !== null && sy !== null) this.onClick(sx, sy, { shift: false, ctrl: false, alt: false }, false);
+    if (panelMode()) this.cancelMode();
+  }
+
   private updateGhost(sx: number, sy: number): void {
     const m = this.mode;
     if (m.kind === 'spawn') {
@@ -393,8 +422,12 @@ export class Controller {
 
   /** Delete: birinchi bosish — qurollantirish, ikkinchisi (2.5 s ichida) — bajarish. */
   selfDestruct(): void {
-    const ids = this.selected().map((e) => e.id);
-    if (!ids.length) return;
+    // faqat o'zimizniki: ittifoqdoshning ob'ektlarini yo'q qilib bo'lmaydi (sim ham rad etadi)
+    const ids = this.selected().filter((e) => e.team === LOCAL_TEAM).map((e) => e.id);
+    if (!ids.length) {
+      if (this.selected().length) this.ctx.toast("Ittifoqdoshning ob'ektini yo'q qilib bo'lmaydi", 'warn', 'destruct-ally', 1800);
+      return;
+    }
     const now = performance.now();
     if (this.destructArmedAt && now - this.destructArmedAt < DESTRUCT_MS) {
       this.destructArmedAt = 0;
@@ -404,6 +437,11 @@ export class Controller {
       this.ctx.toast("O'zini portlatish: tasdiqlash uchun yana bosing", 'danger', 'destruct', 0);
     }
     this.ctx.selectionChanged();
+  }
+
+  /** Tanlovda o'z ob'ektimiz bormi (o'zini portlatish tugmasi uchun). */
+  hasOwnSelected(): boolean {
+    return this.selected().some((e) => e.team === LOCAL_TEAM);
   }
 
   destructArmed(): boolean {
@@ -449,7 +487,7 @@ export class Controller {
     }
 
     // o'z transportini bosish — sig'adigan yer birliklari ichiga chiqadi
-    if (target && target.team === LOCAL_TEAM && this.world.def(target).capacity > 0) {
+    if (target && this.controllable(target) && this.world.def(target).capacity > 0) {
       const riders = units.filter((u) => u.id !== target.id && cargoSize(this.world.def(u)) > 0).map((u) => u.id);
       if (riders.length) {
         this.ctx.submit({ type: 'board', ids: riders, targetId: target.id, queued });
@@ -461,7 +499,7 @@ export class Controller {
     }
 
     const builders = this.selBuilders();
-    if (builders.length && target && target.team === LOCAL_TEAM && !builders.some((b) => b.id === target.id)) {
+    if (builders.length && target && this.controllable(target) && !builders.some((b) => b.id === target.id)) {
       const d = this.world.def(target);
       if (!this.world.isComplete(target) || target.hp < d.hp) {
         const bIds = builders.map((e) => e.id);
@@ -596,7 +634,7 @@ export class Controller {
   private recallGroup(n: number, additive: boolean): void {
     const ids = this.groups[n].filter((id) => {
       const e = this.world.entityById(id);
-      return !!e && e.team === LOCAL_TEAM;
+      return !!e && this.controllable(e);
     });
     this.groups[n] = ids;
     if (!ids.length) return;

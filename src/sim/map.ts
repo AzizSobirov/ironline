@@ -126,21 +126,25 @@ export class GameMap implements MapView {
    * Deterministik xarita: seed bir xil bo'lsa xarita ham bir xil.
    * 2 o'yinchi: markazga nisbatan nuqtaviy simmetriya (chap-past va o'ng-yuqori).
    * 3-4 o'yinchi: to'rt burchak, ikki o'q bo'yicha simmetriya.
+   * 5-6 o'yinchi: to'rt burchak + chap va o'ng tomon o'rtasi (simmetriya o'shanday).
+   * water: 0 — oddiy; 1 — markaziy dengiz va har bazaga ko'rfaz (kemalar uchun); 2 — kattaroq dengiz + orollar.
    */
-  static generate(seed: number, w = 80, h = 60, playerCount = 2): GameMap {
-    const pc = Math.max(2, Math.min(4, playerCount | 0));
+  static generate(seed: number, w = 80, h = 60, playerCount = 2, water = 0): GameMap {
+    const pc = Math.max(2, Math.min(6, playerCount | 0));
+    const wl = Math.max(0, Math.min(2, water | 0));
     for (let attempt = 0; attempt < 200; attempt++) {
-      const m = GameMap.tryGenerate((seed + attempt * 7919) | 0, w, h, pc);
+      const m = GameMap.tryGenerate((seed + attempt * 7919) | 0, w, h, pc, wl);
       if (m) return m;
     }
     throw new Error('Xarita generatsiya qilinmadi');
   }
 
-  private static tryGenerate(seed: number, w: number, h: number, pc: number): GameMap | null {
+  private static tryGenerate(seed: number, w: number, h: number, pc: number, water: number): GameMap | null {
     const rng = new Rng(seed ^ 0x5bd1e995);
     const m = new GameMap(w, h);
     const T = m.terrain;
     const four = pc > 2;
+    const six = pc > 4;
 
     // simmetriya almashtirishlari (0 -> k o'yinchi joyi)
     const xf: Xform[] = four
@@ -157,6 +161,13 @@ export class GameMap implements MapView {
       const [tx, ty] = f(s0.tx, s0.ty);
       return { tx, ty };
     });
+    // 5-6 o'yinchi: chap va o'ng tomon o'rtasi (x bo'yicha ko'zgu)
+    const sMid: Pt = { tx: 7, ty: (h >> 1) - 1 };
+    const xfMid: Xform[] = [(x, y) => [x, y], (x, y) => [w - 1 - x, y]];
+    if (six) for (const f of xfMid) {
+      const [tx, ty] = f(sMid.tx, sMid.ty);
+      allStarts.push({ tx, ty });
+    }
     const nearStart = (x: number, y: number, r: number): boolean => {
       for (const s of allStarts) {
         const dx = x - s.tx;
@@ -211,7 +222,7 @@ export class GameMap implements MapView {
 
     // 3) daryo (faqat 2 o'yinchida): chap-yuqoridan o'ng-pastga, kechuvlar bilan
     const crossings: Pt[] = [];
-    if (!four && rng.int(10) < 7) {
+    if (!four && water === 0 && rng.int(10) < 7) {
       const N = 64;
       const D = isqrt(w * w + h * h) || 1;
       let off = 0;
@@ -266,6 +277,45 @@ export class GameMap implements MapView {
       }
     }
 
+    // 5b) dengiz (faqat suvli xaritalarda): markazda katta suv, undan har bazaga ko'rfaz
+    if (water > 0) {
+      const cx = w >> 1;
+      const cy = h >> 1;
+      const R = ((Math.min(w, h) * (water === 2 ? 30 : 20)) / 100) | 0;
+      blob(cx, cy, R, Terrain.Water);
+      const bay = (sx: number, sy: number): void => {
+        // markazdan boshlang'ich joy tomon, unga 11 tile qolguncha
+        const L = isqrt((sx - cx) * (sx - cx) + (sy - cy) * (sy - cy)) || 1;
+        for (let k = 0; k <= L - 11; k++) {
+          const x = cx + (((sx - cx) * k) / L) | 0;
+          const y = cy + (((sy - cy) * k) / L) | 0;
+          blob(x, y, k > L - 15 ? 3 : 2, Terrain.Water);
+        }
+      };
+      // faqat kanonik qismdagi (yuqori-chap chorak / yuqori yarim) baza tomon — qolgani simmetriya bilan ko'chadi
+      bay(four ? s0.tx : w - 1 - s0.tx, h - 1 - s0.ty);
+      if (six) bay(sMid.tx, sMid.ty);
+      // orollar (katta dengizda)
+      if (water === 2) {
+        const isl = 1 + rng.int(2);
+        for (let i = 0; i < isl; i++) {
+          const ix = cx + rng.range(-(R >> 1), R >> 1);
+          const iy = cy - rng.range(2, Math.max(3, R >> 1));
+          blob(ix, iy, rng.range(1, 2), Terrain.Sand);
+        }
+      }
+      // yangi qirg'oqlarda qum
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+          const i = y * w + x;
+          if (T[i] !== Terrain.Ground) continue;
+          let wet = false;
+          for (let dy = -1; dy <= 1 && !wet; dy++)
+            for (let dx = -1; dx <= 1; dx++) if (m.inBounds(x + dx, y + dy) && T[(y + dy) * w + x + dx] === Terrain.Water) wet = true;
+          if (wet && rng.int(3) === 0) T[i] = Terrain.Sand;
+        }
+    }
+
     // 6) daryo kechuvlari (qoyadan ham tozalanadi)
     for (const c of crossings) {
       for (let y = c.ty - 2; y <= c.ty + 2; y++)
@@ -309,9 +359,9 @@ export class GameMap implements MapView {
       for (const n of list) if (Math.abs(n.tx - x) < 3 && Math.abs(n.ty - y) < 3) return false;
       return true;
     };
-    const tryAddGroup = (x: number, y: number): boolean => {
+    const tryAddGroup = (x: number, y: number, xfs: Xform[] = xf): boolean => {
       const group: Pt[] = [];
-      for (const f of xf) {
+      for (const f of xfs) {
         const [mx, my] = f(x, y);
         if (mx < 1 || my < 1 || mx > w - 2 || my > h - 2) return false;
         if (!farFromNodes(mx, my, nodes) || !farFromNodes(mx, my, group)) return false;
@@ -336,6 +386,17 @@ export class GameMap implements MapView {
       if (tryAddGroup(s0.tx + dx, s0.ty + dy)) placed++;
     }
     if (placed < 3) return null;
+    if (six) {
+      let mid = 0;
+      for (let k = 0; k < 400 && mid < 3; k++) {
+        const dx = rng.range(-9, 9);
+        const dy = rng.range(-9, 9);
+        const d2 = dx * dx + dy * dy;
+        if (d2 < 36 || d2 > 81) continue;
+        if (tryAddGroup(sMid.tx + dx, sMid.ty + dy, xfMid)) mid++;
+      }
+      if (mid < 3) return null;
+    }
 
     // markazga yaqin talashuvli nuqtalar (jami 4..8)
     const want = four ? rng.range(1, 2) : rng.range(2, 4);
@@ -363,6 +424,22 @@ export class GameMap implements MapView {
       for (let y = s.ty - 4; y <= s.ty + 4; y++)
         for (let x = s.tx - 4; x <= s.tx + 4; x++) if (m.inBounds(x, y) && reach[y * w + x]) free++;
       if (free < 60) return null;
+    }
+
+    // dengiz: har baza yaqinida (14 tile) kema zavodi qursa bo'ladigan, markaziy dengizga ulangan suv bor
+    if (water > 0) {
+      const sea = m.flood('water', w >> 1, h >> 1);
+      for (const s of allStarts) {
+        let ok = false;
+        for (let y = s.ty - 14; y <= s.ty + 14 && !ok; y++)
+          for (let x = s.tx - 14; x <= s.tx + 14 && !ok; x++) {
+            if (!m.inBounds(x, y) || !m.inBounds(x + 2, y + 2) || !sea[y * w + x]) continue;
+            let all = true;
+            for (let dy = 0; dy < 3 && all; dy++) for (let dx = 0; dx < 3; dx++) if (!sea[(y + dy) * w + x + dx]) all = false;
+            ok = all;
+          }
+        if (!ok) return null;
+      }
     }
 
     for (const s of allStarts.slice(0, pc)) m.starts.push(s);

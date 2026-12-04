@@ -387,7 +387,7 @@ export class Renderer implements RendererApi {
     let best: Entity | null = null;
     let bestD = Infinity;
     for (const e of world.entities) {
-      if (team !== null && e.team !== team) continue;
+      if (team !== null && e.team !== team && world.isEnemy(team, e.team)) continue; // o'zi yoki ittifoqdosh
       if (!this.fog.entityVisible(world, e)) continue;
       const def = world.def(e);
       const x = this.ex(e, alpha), y = this.ey(e, alpha);
@@ -413,7 +413,7 @@ export class Renderer implements RendererApi {
     const b = this.cam.screenToWorld(Math.max(x0, x1), Math.max(y0, y1));
     const out: number[] = [];
     for (const e of world.entities) {
-      if (e.team !== team || world.isBuilding(e)) continue;
+      if ((e.team !== team && world.isEnemy(team, e.team)) || world.isBuilding(e)) continue;
       if (!this.fog.entityVisible(world, e)) continue;
       const x = this.ex(e, alpha), y = this.ey(e, alpha);
       if (x >= a.x && x <= b.x && y >= a.y && y <= b.y) out.push(e.id);
@@ -426,7 +426,7 @@ export class Renderer implements RendererApi {
     const b = this.cam.screenToWorld(this.cam.viewW, this.cam.viewH);
     const out: Entity[] = [];
     for (const e of world.entities) {
-      if (e.team !== team || !this.fog.entityVisible(world, e)) continue;
+      if ((e.team !== team && world.isEnemy(team, e.team)) || !this.fog.entityVisible(world, e)) continue;
       const x = e.x * MP, y = e.y * MP;
       if (x >= a.x && x <= b.x && y >= a.y && y <= b.y) out.push(e);
     }
@@ -775,6 +775,14 @@ export class Renderer implements RendererApi {
       } else {
         v.shadow.position.set(x + 2, y + 3);
         if (def.move === 'hover') body.scale.set(1 + 0.03 * Math.sin(this.time * 5 + v.phase));
+        else if (def.move === 'water') {
+          // kema: yengil chayqalish; harakatda — orqada to'lqin halqalari
+          body.rotation = v.bodyAng + 0.03 * Math.sin(this.time * 1.7 + v.phase);
+          if ((e.x !== e.px || e.y !== e.py) && (this.frame + e.id) % 9 === 0 && this.near(x, y, 40)) {
+            const r = def.radius * MP;
+            this.fx.ring(x - Math.cos(v.bodyAng) * r, y - Math.sin(v.bodyAng) * r, 2, r * 0.9, 0xd8f0ff, 0.8, 1.2);
+          }
+        }
       }
       if (v.legs) {
         v.legs.rotation = v.bodyAng;
@@ -887,6 +895,15 @@ export class Renderer implements RendererApi {
           g.circle(x - ux * 17, y - uy * 17, 4 * fl).fill({ color: 0xffb050, alpha: 0.9 });
           g.circle(x - ux * 17, y - uy * 17, 2 * fl).fill(0xfff0c0);
           this.fx.trail(x - ux * 18, y - uy * 18);
+          break;
+        }
+        case 'antinuke': {
+          // tutuvchi raketa: oq korpus, ko'k uchi, uzun iz
+          g.moveTo(x - ux * 8, y - uy * 8).lineTo(x + ux * 3, y + uy * 3).stroke({ width: 3, color: 0xeef6ff });
+          g.circle(x + ux * 3, y + uy * 3, 1.8).fill(0x4aa8ff);
+          const fl = 0.7 + 0.3 * Math.sin(this.time * 60 + p.id);
+          g.circle(x - ux * 10, y - uy * 10, 3 * fl).fill({ color: 0x9fd8ff, alpha: 0.9 });
+          this.fx.trail(x - ux * 11, y - uy * 11);
           break;
         }
         case 'missile': {

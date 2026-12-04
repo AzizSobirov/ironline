@@ -1,9 +1,9 @@
 // Umumiy ranglar, jamoa palitrasi va kichik yordamchi funksiyalar (shovqin, rang aralashtirish).
 
-/** Jamoa asosiy ranglari: ko'k, qizil, yashil, sariq. */
-export const TEAM_MAIN = [0x4aa3ff, 0xff5a4a, 0x5fd36a, 0xf2c84b];
+/** Jamoa asosiy ranglari: ko'k, qizil, yashil, sariq, binafsha, to'q sariq. */
+export const TEAM_MAIN = [0x4aa3ff, 0xff5a4a, 0x5fd36a, 0xf2c84b, 0xb07cff, 0xff9436];
 /** To'q variantlar. */
-export const TEAM_DARK = [0x24578a, 0x8a2a22, 0x2d7a36, 0x8a6d1c];
+export const TEAM_DARK = [0x24578a, 0x8a2a22, 0x2d7a36, 0x8a6d1c, 0x56388f, 0x8f4a12];
 
 /** Metall kul rang shkalasi (to'qdan ochga). */
 export const M0 = 0x1f242b;
@@ -35,7 +35,8 @@ export function mix(a: number, b: number, t: number): number {
 
 const palCache: TeamPal[] = [];
 export function teamPal(team: number): TeamPal {
-  const i = ((team % 4) + 4) % 4;
+  const n = TEAM_MAIN.length;
+  const i = ((team % n) + n) % n;
   let p = palCache[i];
   if (!p) {
     const main = TEAM_MAIN[i];

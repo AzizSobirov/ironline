@@ -43,7 +43,13 @@ export interface LobbyConfig {
   mapIndex: number; // ui/maps.ts dagi MAPS indeksi
   startCredits: number;
   fog: boolean;
-  ai: Array<'easy' | 'normal' | 'hard'>; // qo'shimcha AI raqiblar (odamlar + ai <= 4)
+  ai: Array<'easy' | 'normal' | 'hard'>; // qo'shimcha AI raqiblar (odamlar + ai <= MAX_PLAYERS va xarita sig'imi)
+  /** Jamoalar rejimi (aks holda har kim o'zi uchun). */
+  teams?: boolean;
+  /** Odamlar ittifoqi, indeks = lobby jamoasi (team). Berilmasa team % 2. */
+  allies?: number[];
+  /** AI ittifoqi, indeks = ai massividagi o'rni. Berilmasa uning jamoasi % 2. */
+  aiAllies?: number[];
 }
 
 // ------------------------------------------------------------------ klient -> server
@@ -87,7 +93,7 @@ export type ServerMsg =
 /** Chat matni maksimal uzunligi (server kesadi). */
 export const CHAT_MAX = 160;
 
-export const MAX_PLAYERS = 4;
+export const MAX_PLAYERS = 6;
 export const MAX_ROOMS = 16;
 export const ROOM_NAME_MAX = 32;
 

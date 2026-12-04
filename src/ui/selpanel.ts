@@ -357,6 +357,7 @@ export class SelectionPanel {
     setClass(this.bLaunch.el, 'on', m.kind === 'target' && m.cmd === 'launch');
     const armed = this.ctrl.destructArmed();
     setClass(this.bDestruct.el, 'armed', armed);
+    this.bDestruct.el.disabled = !this.ctrl.hasOwnSelected();
     setText(this.bDestruct.label, armed ? 'Tasdiqlang' : "O'zini portlat");
 
   }

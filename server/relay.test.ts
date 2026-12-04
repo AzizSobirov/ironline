@@ -148,7 +148,7 @@ describe('relay rooms', () => {
   });
 
   it('join errors keep the socket open', async () => {
-    const [h] = await joinRoom(['h', 'a', 'b', 'c']);
+    const [h] = await joinRoom(Array.from({ length: MAX_PLAYERS }, (_, i) => `p${i}`));
     const e = await connect('E');
     await e.c.next('rooms');
     e.c.send({ t: 'join', roomId: h.lobby.roomId });

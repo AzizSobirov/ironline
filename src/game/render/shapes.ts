@@ -70,54 +70,76 @@ function teamCorners(c: GraphicsContext, h: number, p: TeamPal, len = 7): void {
 
 // ------------------------------------------------------------------ binolar
 
+/** Shtab korpusi: burchaklari kesilgan kvadrat (r — yarim kenglik, ch — kesik). */
+function hqHull(r: number, ch: number): number[] {
+  return [-r + ch, -r, r - ch, -r, r, -r + ch, r, r - ch, r - ch, r, -r + ch, r, -r, r - ch, -r, -r + ch];
+}
+
+/** Shtab (3x3): metall qo'mondonlik binosi — jamoa rangidagi hoshiya, oyna qatorlari, vertolyot maydonchasi, radar. */
 const hq: Spec = {
   muzzleLen: 19,
   body(c, p, s) {
     const h = s / 2 - 1;
     foundation(c, h);
-    // to'rt burchakdagi ustunlar bilan ulovchi rama
-    c.moveTo(-34, -34).lineTo(34, 34).moveTo(34, -34).lineTo(-34, 34).stroke({ width: 5, color: M2 });
-    c.regularPoly(0, 0, 38, 8, Math.PI / 8).fill(p.deep);
-    c.regularPoly(0, 0, 35, 8, Math.PI / 8).fill(p.dark);
-    c.regularPoly(0, 0, 30, 8, Math.PI / 8).fill(p.main);
-    c.regularPoly(-1.5, -1.5, 27, 8, Math.PI / 8).fill({ color: 0xffffff, alpha: 0.12 });
-    c.regularPoly(0, 0, 30, 8, Math.PI / 8).stroke({ width: 1, color: 0x000000, alpha: 0.5 });
-    // panel chiziqlari
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-      c.moveTo(Math.cos(a) * 18, Math.sin(a) * 18).lineTo(Math.cos(a) * 29, Math.sin(a) * 29)
-        .stroke({ width: 1, color: p.deep, alpha: 0.6 });
-    }
-    // markaziy gumbaz
-    c.circle(0, 0, 17).fill(M1);
-    c.circle(0, 0, 15).fill(M2);
-    c.circle(0, 0, 17).stroke({ width: 1.5, color: 0x000000, alpha: 0.5 });
-    // burchak ustunlari
+    // burchak bunkerlari (korpusga yo'lak bilan ulangan)
     for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      c.circle(sx * 36, sy * 36, 7.5).fill(M1);
-      c.circle(sx * 36, sy * 36, 6).fill(M3);
-      c.circle(sx * 36 - 1.5, sy * 36 - 1.5, 3).fill({ color: 0xffffff, alpha: 0.25 });
+      c.moveTo(sx * 26, sy * 26).lineTo(sx * 36, sy * 36).stroke({ width: 6, color: M1 });
+      c.roundRect(sx * 36 - 7, sy * 36 - 7, 14, 14, 3).fill(M1);
+      c.roundRect(sx * 36 - 5.5, sy * 36 - 5.5, 11, 11, 2).fill(M3);
+      c.roundRect(sx * 36 - 7, sy * 36 - 7, 14, 14, 3).stroke({ width: 1, color: 0x000000, alpha: 0.55 });
       c.circle(sx * 36, sy * 36, 2.2).fill(p.light);
     }
-    // antenna va kichik bloklar
-    c.rect(18, -40, 14, 6).fill(M2);
-    c.rect(-32, 34, 14, 6).fill(M2);
-    c.circle(25, -37, 1.5).fill(p.light);
+    // asosiy korpus: soya, metall, jamoa hoshiyasi
+    c.poly(hqHull(35, 12).map((v) => v + 2)).fill({ color: 0x000000, alpha: 0.35 });
+    c.poly(hqHull(35, 12)).fill(M2);
+    c.poly(hqHull(33, 11)).fill(M3);
+    c.poly(hqHull(30, 10)).fill(M2);
+    c.poly(hqHull(33, 11)).stroke({ width: 2.5, color: p.main });
+    c.poly(hqHull(35, 12)).stroke({ width: 1, color: 0x000000, alpha: 0.6 });
+    c.rect(-24, -29, 30, 2).fill({ color: 0xffffff, alpha: 0.12 });
+    // oyna qatorlari (to'rt tomonda)
+    for (const [x, y, w, hh] of [[-14, -27, 28, 3], [-14, 24, 28, 3], [-27, -14, 3, 28], [24, -14, 3, 28]]) {
+      c.rect(x, y, w, hh).fill(GLASS);
+      c.rect(x, y, w > hh ? w : 1.2, w > hh ? 1.2 : hh).fill({ color: GLASS_HL, alpha: 0.7 });
+    }
+    // vertolyot maydonchasi (pastki chap)
+    c.circle(-18, 18, 7.5).fill(M1);
+    c.circle(-18, 18, 6.5).stroke({ width: 1, color: p.light, alpha: 0.8 });
+    c.moveTo(-20.5, 15).lineTo(-20.5, 21).moveTo(-15.5, 15).lineTo(-15.5, 21).moveTo(-20.5, 18).lineTo(-15.5, 18)
+      .stroke({ width: 1.3, color: p.light });
+    // ventilyatsiya (yuqori chap)
+    for (let i = 0; i < 4; i++) c.rect(-23, -21 + i * 3, 9, 1.6).fill({ color: M0, alpha: 0.85 });
+    // aloqa bloki (pastki o'ng)
+    bevel(c, 12, 12, 11, 11, 2, M1);
+    c.circle(17.5, 17.5, 2).fill(p.light);
+    // markaziy minora halqasi
+    c.circle(0, 0, 16).fill(M0);
+    c.circle(0, 0, 14).fill(M1);
+    c.circle(0, 0, 16).stroke({ width: 1, color: p.main, alpha: 0.8 });
+    // radar ustuni (yuqori o'ng bunker)
+    c.circle(36, -36, 4).fill(M0);
   },
   turret(c, p) {
-    c.circle(0, 0, 10).fill(p.deep);
-    c.circle(0, 0, 8.5).fill(p.dark);
+    c.regularPoly(0, 0, 11, 6, 0).fill(p.deep);
+    c.regularPoly(0, 0, 9.5, 6, 0).fill(p.dark);
     c.circle(-2, -2, 4).fill({ color: 0xffffff, alpha: 0.18 });
     barrel(c, 6, -3, 13, 2.4);
     barrel(c, 6, 3, 13, 2.4);
     c.rect(4, -5, 5, 10).fill(M2);
+    c.circle(-5, 0, 1.6).fill(p.light);
+    c.regularPoly(0, 0, 11, 6, 0).stroke({ width: 1, color: 0x000000, alpha: 0.5 });
   },
   rotor(c) {
     // radar antennasi
-    c.rect(-0.8, -6, 1.6, 12).fill(M4);
+    c.rect(-0.9, -6.5, 1.8, 13).fill(M4);
+    c.rect(0.9, -1, 2.5, 2).fill(M3);
     c.circle(0, 0, 1.6).fill(HL);
   },
-  rotorX: 25, rotorY: -37, rotorSpeed: 2,
+  rotorX: 36, rotorY: -36, rotorSpeed: 2,
+  lights(c, p) {
+    for (const [sx, sy] of [[-1, -1], [1, 1], [-1, 1]]) c.circle(sx * 36, sy * 36, 3.2).fill({ color: p.light, alpha: 0.35 });
+    c.circle(-18, 18, 1.4).fill(0xfff2b0);
+  },
 };
 
 const extractor: Spec = {
@@ -457,109 +479,52 @@ function coin(c: GraphicsContext, x: number, y: number, r: number): void {
   c.circle(x - r * 0.35, y - r * 0.35, r * 0.3).fill({ color: 0xffffff, alpha: 0.3 });
 }
 
-/** Tishli g'ildirak (rotor uchun, markaz 0,0). */
-function cog(c: GraphicsContext, r: number, teeth: number, col: number, hub: number): void {
-  const pts: number[] = [];
-  for (let i = 0; i < teeth * 2; i++) {
-    const a = (i / (teeth * 2)) * Math.PI * 2;
-    const rr = i % 2 === 0 ? r : r * 0.78;
-    pts.push(Math.cos(a - 0.12) * rr, Math.sin(a - 0.12) * rr, Math.cos(a + 0.12) * rr, Math.sin(a + 0.12) * rr);
-  }
-  c.poly(pts).fill(col);
-  c.poly(pts).stroke({ width: 0.8, color: 0x000000, alpha: 0.5 });
-  c.circle(0, 0, r * 0.5).fill(M1);
-  c.circle(0, 0, r * 0.3).fill(hub);
-  c.rect(-r * 0.7, -0.5, r * 1.4, 1).fill({ color: M0, alpha: 0.6 });
-}
-
-/** Kredit zavodi (2x2): sex, oltin tanga emblemasi, aylanuvchi press g'ildiragi, mo'rilar, ombor. */
+/** Kredit zavodi (2x2): sodda sex, markazda katta oltin tanga, ikki mo'ri. */
 const mint: Spec = {
   body(c, p, s) {
     const h = s / 2 - 1;
     foundation(c, h);
-    bevel(c, -28, -24, 56, 36, 3, M2);
-    for (let y = -15; y < 10; y += 6) c.rect(-26, y, 52, 2).fill({ color: M3, alpha: 0.5 });
-    c.rect(-28, -24, 56, 6).fill(p.main);
-    c.rect(-28, -18, 56, 1.5).fill(p.dark);
-    // press g'ildiragi o'rni
-    c.circle(-13, -3, 10).fill(M0);
-    c.circle(-13, -3, 10).stroke({ width: 1.4, color: HAZARD, alpha: 0.8 });
-    // tanga emblemasi
-    coin(c, 12, -3, 9.5);
-    // ombor eshigi (past)
-    c.rect(-12, 12, 24, 16).fill(M0);
-    c.rect(-12, 12, 24, 16).stroke({ width: 1, color: 0x000000, alpha: 0.6 });
-    for (let i = 0; i < 2; i++) {
-      c.poly([-16, 13 + i * 7, -12, 13 + i * 7, -12, 16.5 + i * 7, -16, 20 + i * 7]).fill(HAZARD);
-      c.poly([16, 13 + i * 7, 12, 13 + i * 7, 12, 16.5 + i * 7, 16, 20 + i * 7]).fill(HAZARD);
-    }
-    // mo'rilar
-    for (const x of [-22, 22]) {
-      c.circle(x, 20, 5).fill(M1);
-      c.circle(x, 20, 3.4).fill(M0);
-      c.circle(x, 20, 5).stroke({ width: 1, color: 0x000000, alpha: 0.5 });
+    bevel(c, -24, -22, 48, 44, 4, M2);
+    c.rect(-24, -22, 48, 6).fill(p.main);
+    c.circle(0, 2, 14).fill(M0);
+    for (const x of [-17, 17]) {
+      c.circle(x, 15, 3.6).fill(M1);
+      c.circle(x, 15, 2.2).fill(M0);
     }
     teamCorners(c, h, p);
   },
-  rotor(c, p) {
-    cog(c, 8.5, 8, M4, p.light);
+  rotor(c) {
+    coin(c, 0, 0, 11);
   },
-  rotorX: -13, rotorY: -3, rotorSpeed: 1.6,
+  rotorX: 0, rotorY: 2, rotorSpeed: 0,
   lights(c) {
-    // ombordagi oltin quymalar yaltirashi
-    for (const [x, y] of [[-7, 17], [0, 17], [7, 17], [-3.5, 22.5], [3.5, 22.5]]) c.rect(x - 2.8, y - 1.8, 5.6, 3.6).fill(0xffd27a);
-    c.circle(12, -3, 12).fill({ color: 0xffd27a, alpha: 0.12 });
+    c.circle(0, 2, 16).fill({ color: GOLD_HL, alpha: 0.12 });
   },
 };
 
-/** Kredit zavodi T2: oltin hoshiya, ikki yon oltin silos, markazda aylanuvchi tishli tanga, 4 mo'ri. */
+/** Kredit zavodi T2: mint bilan bir xil, oltin hoshiya va ikki yon silos. */
 const mintT2: Spec = {
   body(c, p, s) {
     const h = s / 2 - 1;
     foundation(c, h);
-    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      c.poly([sx * h, sy * h, sx * (h - 9), sy * h, sx * h, sy * (h - 9)]).fill(HAZARD);
+    bevel(c, -22, -22, 44, 44, 4, M2);
+    c.roundRect(-22, -22, 44, 44, 4).stroke({ width: 1.6, color: GOLD, alpha: 0.9 });
+    c.rect(-22, -22, 44, 6).fill(p.main);
+    c.circle(0, 2, 14).fill(M0);
+    c.circle(0, 2, 14).stroke({ width: 1.4, color: GOLD, alpha: 0.7 });
+    for (const x of [-29, 22]) {
+      c.roundRect(x, -12, 7, 26, 3).fill(p.dark);
+      c.rect(x, -12, 7, 3).fill(GOLD);
+      c.roundRect(x, -12, 7, 26, 3).stroke({ width: 1, color: 0x000000, alpha: 0.5 });
     }
-    bevel(c, -25, -25, 50, 40, 3, M2);
-    c.roundRect(-25, -25, 50, 40, 3).stroke({ width: 1.6, color: 0xe0b040, alpha: 0.9 });
-    c.rect(-25, -25, 50, 6).fill(p.main);
-    c.rect(-25, -19, 50, 1.5).fill(p.dark);
-    // yon oltin silos (jamoa rangidagi korpus, oltin qopqoq)
-    for (const sx of [-1, 1]) {
-      const x = sx < 0 ? -29 : 22;
-      c.roundRect(x, -17, 7, 30, 3).fill(p.dark);
-      c.roundRect(x + 1, -16, 2.2, 28, 1).fill({ color: 0xffffff, alpha: 0.18 });
-      c.rect(x, -17, 7, 3).fill(0xe0b040);
-      c.rect(x, 10, 7, 3).fill(0xe0b040);
-      c.roundRect(x, -17, 7, 30, 3).stroke({ width: 1, color: 0x000000, alpha: 0.5 });
-    }
-    // markaziy press o'rni
-    c.circle(0, -4, 14).fill(M0);
-    c.circle(0, -4, 14).stroke({ width: 2, color: p.main });
-    c.circle(0, -4, 11.8).stroke({ width: 1, color: HAZARD, alpha: 0.7 });
-    // ombor
-    c.rect(-13, 16, 26, 13).fill(M0);
-    c.rect(-13, 16, 26, 13).stroke({ width: 1, color: 0xe0b040, alpha: 0.8 });
-    // 4 mo'ri
-    for (const x of [-22, -16, 16, 22]) {
-      c.circle(x, 23, 3.2).fill(M1);
-      c.circle(x, 23, 2).fill(M0);
-    }
-    // kichik tanga belgilari tom burchaklarida
-    coin(c, -17, -12, 3.4);
-    coin(c, 17, -12, 3.4);
     teamCorners(c, h, p);
   },
-  rotor(c, p) {
-    // tishli oltin g'ildirak, ustida tanga
-    cog(c, 12, 12, 0xc9982e, p.light);
-    coin(c, 0, 0, 6.5);
+  rotor(c) {
+    coin(c, 0, 0, 11.5);
   },
-  rotorX: 0, rotorY: -4, rotorSpeed: 1.2,
+  rotorX: 0, rotorY: 2, rotorSpeed: 0,
   lights(c) {
-    for (const [x, y] of [[-8, 20], [0, 20], [8, 20], [-4, 25.5], [4, 25.5]]) c.rect(x - 3, y - 1.8, 6, 3.6).fill(0xffd27a);
-    for (const [x, y] of [[-25.5, -2], [25.5, -2]]) c.circle(x, y, 1.6).fill(0xffe9a8);
-    c.circle(0, -4, 16).fill({ color: 0xffd27a, alpha: 0.12 });
+    c.circle(0, 2, 17).fill({ color: GOLD_HL, alpha: 0.16 });
   },
 };
 
@@ -727,53 +692,31 @@ const aaTurretT3: Spec = {
   },
 };
 
-/** Kredit zavodi T3: oltin gumbazli zarbxona, to'rt silos, ikki press, oltin hoshiya. */
+/** Kredit zavodi T3: oltin ramka va burchaklar, to'rt silos, katta tanga. */
 const mintT3: Spec = {
   body(c, p, s) {
     const h = s / 2 - 1;
     foundation(c, h);
-    c.roundRect(-h + 1.5, -h + 1.5, h * 2 - 3, h * 2 - 3, 3).stroke({ width: 1.4, color: GOLD, alpha: 0.85 });
-    goldCorners(c, h, 9);
-    bevel(c, -24, -26, 48, 42, 3, M2);
-    c.roundRect(-24, -26, 48, 42, 3).stroke({ width: 2, color: GOLD });
-    c.rect(-24, -26, 48, 6).fill(p.main);
-    c.rect(-24, -20, 48, 1.5).fill(GOLD);
-    // to'rt silos (burchaklarda, jamoa rangi, oltin qopqoq)
-    for (const [x, y] of [[-29, -20], [22, -20], [-29, 1], [22, 1]]) {
-      c.roundRect(x, y, 7, 15, 3).fill(p.dark);
-      c.roundRect(x + 1, y + 1, 2.2, 13, 1).fill({ color: 0xffffff, alpha: 0.18 });
+    goldCorners(c, h, 8);
+    bevel(c, -22, -22, 44, 44, 4, M2);
+    c.roundRect(-22, -22, 44, 44, 4).stroke({ width: 2, color: GOLD });
+    c.rect(-22, -22, 44, 6).fill(p.main);
+    c.rect(-22, -16, 44, 1.5).fill(GOLD);
+    c.circle(0, 2, 15).fill(M0);
+    c.circle(0, 2, 15).stroke({ width: 2, color: GOLD });
+    for (const [x, y] of [[-29, -16], [22, -16], [-29, 4], [22, 4]]) {
+      c.roundRect(x, y, 7, 13, 3).fill(p.dark);
       c.rect(x, y, 7, 2.6).fill(GOLD);
-      c.roundRect(x, y, 7, 15, 3).stroke({ width: 1, color: 0x000000, alpha: 0.5 });
+      c.roundRect(x, y, 7, 13, 3).stroke({ width: 1, color: 0x000000, alpha: 0.5 });
     }
-    // markaziy press o'rni (katta, oltin halqa)
-    c.circle(0, -5, 15).fill(M0);
-    c.circle(0, -5, 15).stroke({ width: 2.2, color: p.main });
-    c.circle(0, -5, 12.8).stroke({ width: 1.2, color: GOLD, alpha: 0.9 });
-    // oltin ombor (keng, ikki eshik)
-    c.rect(-16, 17, 32, 12).fill(M0);
-    c.rect(-16, 17, 32, 12).stroke({ width: 1.2, color: GOLD });
-    c.rect(-0.6, 17, 1.2, 12).fill(GOLD_DK);
-    // 4 mo'ri
-    for (const x of [-22, -16, 16, 22]) {
-      c.circle(x, 23.5, 3).fill(M1);
-      c.circle(x, 23.5, 1.9).fill(M0);
-    }
-    coin(c, -16, -14, 3.2);
-    coin(c, 16, -14, 3.2);
-    coin(c, -16, 8, 3.2);
-    coin(c, 16, 8, 3.2);
     teamCorners(c, h, p, 5);
   },
-  rotor(c, p) {
-    cog(c, 13, 14, GOLD, p.light);
-    cog(c, 8, 8, 0xc9982e, GOLD_HL);
-    coin(c, 0, 0, 5.5);
+  rotor(c) {
+    coin(c, 0, 0, 12);
   },
-  rotorX: 0, rotorY: -5, rotorSpeed: 1,
+  rotorX: 0, rotorY: 2, rotorSpeed: 0,
   lights(c) {
-    for (const [x, y] of [[-11, 20.5], [-4, 20.5], [4, 20.5], [11, 20.5], [-7.5, 25.5], [7.5, 25.5]]) c.rect(x - 2.8, y - 1.7, 5.6, 3.4).fill(GOLD_HL);
-    for (const [x, y] of [[-25.5, -12], [25.5, -12], [-25.5, 9], [25.5, 9]]) c.circle(x, y, 1.5).fill(0xffe9a8);
-    c.circle(0, -5, 18).fill({ color: GOLD_HL, alpha: 0.14 });
+    c.circle(0, 2, 18).fill({ color: GOLD_HL, alpha: 0.2 });
   },
 };
 
@@ -862,7 +805,7 @@ const hqT3: Spec = {
     }
     goldCorners(c, h, 7);
     c.circle(0, 0, 17).stroke({ width: 2, color: GOLD, alpha: 0.9 });
-    c.regularPoly(0, 0, 30, 8, Math.PI / 8).stroke({ width: 1.2, color: GOLD, alpha: 0.7 });
+    c.poly(hqHull(33, 11)).stroke({ width: 1.2, color: GOLD, alpha: 0.7 });
   },
   turret(c, p) {
     // egizak og'ir to'p: katta zirhli minora
@@ -1555,6 +1498,242 @@ const nukeSilo: Spec = {
   },
 };
 
+/** Atomga qarshi mudofaa (2x2): ikki vertikal pusk shaxtasi (zaxira), kuzatuv radari, oq-ko'k belgilar. */
+const antiNuke: Spec = {
+  body(c, p, s) {
+    const h = s / 2 - 1;
+    foundation(c, h);
+    teamCorners(c, h, p, 8);
+    // pusk bloki
+    bevel(c, -22, -12, 30, 32, 3, M2);
+    c.rect(-22, -12, 30, 5).fill(p.main);
+    for (const x of [-14.5, 0.5]) {
+      c.circle(x, 6, 7).fill(M0);
+      c.circle(x, 6, 7).stroke({ width: 1.4, color: 0x9fd8ff, alpha: 0.8 });
+      c.circle(x, 6, 4.6).fill(M1);
+      // tutuvchi raketa uchi (oq, ko'k halqa)
+      c.circle(x, 6, 2.8).fill(0xeef6ff);
+      c.circle(x, 6, 2.8).stroke({ width: 1, color: 0x4aa8ff });
+    }
+    // radar poydevori
+    c.circle(16, -14, 9).fill(M1);
+    c.circle(16, -14, 9).stroke({ width: 1, color: 0x000000, alpha: 0.5 });
+    // himoya belgisi (qalqon) — o'ng pastda
+    c.poly([16, 6, 23, 9, 22, 17, 16, 22, 10, 17, 9, 9]).fill(p.dark);
+    c.poly([16, 9, 20.5, 11, 20, 16, 16, 19, 12, 16, 11.5, 11]).fill(0x9fd8ff);
+    c.rect(-h + 4, h - 7, 14, 3).fill(p.main);
+  },
+  rotor(c, p) {
+    // aylanuvchi kuzatuv radari
+    c.roundRect(-1.5, -7.5, 3, 15, 1.2).fill(M3);
+    c.roundRect(-1.5, -7.5, 3, 15, 1.2).stroke({ width: 0.8, color: 0x000000, alpha: 0.5 });
+    c.rect(1.5, -1, 4, 2).fill(M2);
+    c.circle(0, 0, 2.6).fill(p.light);
+  },
+  rotorX: 16, rotorY: -14, rotorSpeed: 2.4,
+  lights(c) {
+    for (const x of [-14.5, 0.5]) c.circle(x, 6, 4).fill({ color: 0x6ec4ff, alpha: 0.35 });
+  },
+};
+
+// ------------------------------------------------------------------ kemalar va kema zavodi
+
+/** Kema korpusi: tumshug'i +x tomonda (len — uzunlik, w — kenglik), suv chizig'i bilan. */
+function hull(c: GraphicsContext, len: number, w: number, col: number): void {
+  const a = len / 2;
+  const b = w / 2;
+  const bow = w * 0.9;
+  const pts = [-a + 2, -b, a - bow, -b, a, 0, a - bow, b, -a + 2, b, -a, b - 2, -a, -b + 2];
+  c.poly(pts.map((v, i) => (i % 2 ? v * 1.18 : v * 1.04))).fill({ color: 0xd8f0ff, alpha: 0.16 }); // to'lqin chizig'i
+  c.poly(pts).fill(col);
+  c.poly([-a + 3, -b + 1, a - bow, -b + 1, a - 3, 0, a - bow, -b * 0.15, -a + 3, -b * 0.15]).fill({ color: 0xffffff, alpha: 0.1 });
+  c.poly(pts).stroke({ width: 1, color: 0x000000, alpha: 0.55 });
+}
+
+/** Patrul kateri: kichik korpus, oldinda kabina, pulemyot minorasi. */
+const patrolBoat: Spec = {
+  muzzleLen: 9,
+  body(c, p) {
+    hull(c, 30, 10, M2);
+    c.rect(-13, -3.2, 14, 6.4).fill(p.main);
+    c.rect(-13, -3.2, 14, 1.6).fill({ color: 0xffffff, alpha: 0.15 });
+    c.roundRect(-4, -2.6, 6, 5.2, 1.2).fill(GLASS);
+    c.rect(-1, -2.6, 1.6, 5.2).fill({ color: GLASS_HL, alpha: 0.6 });
+    c.rect(-14.5, -1, 2, 2).fill(M0);
+  },
+  turret(c, p) {
+    c.circle(0, 0, 3).fill(p.dark);
+    c.rect(1.5, -0.8, 7.5, 1.6).fill(M1);
+    c.circle(-0.6, -0.6, 1.2).fill({ color: 0xffffff, alpha: 0.25 });
+  },
+  turretOff: 8,
+};
+
+/** Fregat: o'rta korpus, ustqurma va radar, ikki stvolli raketa qurilmasi. */
+const frigate: Spec = {
+  muzzleLen: 9,
+  body(c, p) {
+    hull(c, 36, 12, M2);
+    for (let x = -14; x < 10; x += 4) c.rect(x, -4.6, 2.2, 9.2).fill({ color: M3, alpha: 0.35 });
+    bevel(c, -12, -3.8, 12, 7.6, 1.5, p.main);
+    c.rect(-4, -2.2, 3, 4.4).fill(GLASS);
+    c.rect(-16, -1.4, 3, 2.8).fill(M0);
+  },
+  turret(c, p) {
+    c.roundRect(-3.5, -5.5, 8, 11, 1.5).fill(p.dark);
+    for (const y of [-3.8, 3.8]) {
+      c.rect(1, y - 1.3, 7, 2.6).fill(M1);
+      c.circle(8, y, 1.1).fill(0xffb050);
+    }
+    c.roundRect(-3.5, -5.5, 8, 11, 1.5).stroke({ width: 0.8, color: 0x000000, alpha: 0.5 });
+  },
+  turretOff: 0,
+  rotor(c) {
+    c.rect(-0.7, -4, 1.4, 8).fill(M4);
+    c.circle(0, 0, 1.2).fill(HL);
+  },
+  rotorX: -8, rotorY: 0, rotorSpeed: 3,
+};
+
+/** Esminets: uzun korpus, ko'prik, mo'ri, ikki stvolli to'p minorasi. */
+const destroyer: Spec = {
+  muzzleLen: 15,
+  body(c, p) {
+    hull(c, 44, 14, M2);
+    c.rect(-18, -5.5, 30, 11).fill({ color: M3, alpha: 0.4 });
+    bevel(c, -14, -4.5, 13, 9, 2, p.main);
+    c.rect(-5, -3, 3, 6).fill(GLASS);
+    c.circle(-16, 0, 3).fill(M1);
+    c.circle(-16, 0, 1.8).fill(M0);
+    c.rect(12, -1, 4, 2).fill(p.dark);
+  },
+  turret(c, p) {
+    c.circle(0, 0, 5.5).fill(p.deep);
+    c.circle(0, 0, 4.6).fill(p.dark);
+    for (const y of [-4.2, 4.2]) barrel(c, 2, y, 13, 2.2);
+    c.rect(1.5, -5.4, 3, 10.8).fill(M2);
+    c.circle(-1.2, -1.2, 1.8).fill({ color: 0xffffff, alpha: 0.18 });
+  },
+  turretOff: 0,
+};
+
+/** Raketa kreyseri: keng korpus, vertikal pusk kataklari, uch stvolli raketa bloki. */
+const missileCruiser: Spec = {
+  muzzleLen: 11,
+  body(c, p) {
+    hull(c, 48, 15, M2);
+    // pusk kataklari
+    for (let x = -20; x < -6; x += 3.5)
+      for (const y of [-4.5, 1]) c.rect(x, y, 2.6, 3.4).fill(M0);
+    bevel(c, -4, -5, 12, 10, 2, p.main);
+    c.rect(5, -3, 2.5, 6).fill(GLASS);
+    c.rect(-22, -6, 20, 1.2).fill(p.dark);
+  },
+  turret(c, p) {
+    c.roundRect(-4, -8, 10, 16, 2).fill(p.dark);
+    for (const y of [-5.4, 0, 5.4]) {
+      c.rect(2, y - 1.4, 8, 2.8).fill(M1);
+      c.circle(10, y, 1.2).fill(0xffb050);
+    }
+    c.roundRect(-4, -8, 10, 16, 2).stroke({ width: 0.8, color: 0x000000, alpha: 0.5 });
+  },
+  turretOff: 0,
+  rotor(c) {
+    c.rect(-0.8, -5, 1.6, 10).fill(M4);
+    c.circle(0, 0, 1.4).fill(HL);
+  },
+  rotorX: -1, rotorY: 0, rotorSpeed: 2.5,
+};
+
+/** Linkor: eng katta korpus, ikki mo'ri, ustqurma, uch stvolli og'ir minora. */
+const battleship: Spec = {
+  muzzleLen: 22,
+  body(c, p) {
+    hull(c, 56, 19, M2);
+    c.rect(-24, -7.5, 40, 15).fill({ color: M3, alpha: 0.35 });
+    for (let x = -22; x < 14; x += 6) c.rect(x, -7.5, 1, 15).fill({ color: M1, alpha: 0.6 });
+    bevel(c, -16, -6, 14, 12, 2, p.main);
+    c.rect(-6, -4, 3, 8).fill(GLASS);
+    for (const x of [-22, -12]) {
+      c.circle(x, 0, 3.4).fill(M1);
+      c.circle(x, 0, 2).fill(M0);
+    }
+    // orqa yordamchi minora
+    c.circle(-25, 0, 3.2).fill(p.dark);
+    c.rect(-25, -0.8, -5, 1.6).fill(M1);
+  },
+  turret(c, p) {
+    c.roundRect(-6, -9, 13, 18, 3).fill(p.deep);
+    c.roundRect(-5, -8, 11, 16, 2.5).fill(p.dark);
+    for (const y of [-6.1, 0, 6.1]) barrel(c, 4, y, 18, 2.6);
+    c.rect(3, -8.5, 3, 17).fill(M2);
+    c.circle(-2, -3, 2.4).fill({ color: 0xffffff, alpha: 0.16 });
+  },
+  turretOff: 0,
+};
+
+/** Kema zavodi (3x3, suvda): ikki pirs, markazda quruq dok va qurilayotgan korpus, aylanuvchi kran. */
+const shipyard: Spec = {
+  body(c, p, s) {
+    const h = s / 2 - 1;
+    // pirslar va dok devorlari
+    for (const y of [-h, h - 12]) {
+      bevel(c, -h, y, h * 2, 12, 2, M2);
+      for (let x = -h + 6; x < h; x += 10) c.rect(x, y + 2, 2, 8).fill({ color: M1, alpha: 0.8 });
+    }
+    c.rect(-h, -h + 12, 10, h * 2 - 24).fill(M1);
+    c.rect(-h, -h + 12, 10, h * 2 - 24).stroke({ width: 1, color: 0x000000, alpha: 0.5 });
+    // quruq dok
+    c.rect(-h + 10, -h + 12, h * 2 - 10, h * 2 - 24).fill({ color: 0x0f2a3a, alpha: 0.75 });
+    for (let x = -h + 16; x < h - 4; x += 8) c.rect(x, -3, 4, 6).fill({ color: M1, alpha: 0.7 });
+    // qurilayotgan korpus siluet
+    c.poly([-h + 16, -9, h - 22, -9, h - 8, 0, h - 22, 9, -h + 16, 9]).stroke({ width: 1.4, color: p.light, alpha: 0.7 });
+    // jamoa belgilari va chiroqlar
+    c.rect(-h, -h, 30, 4).fill(p.main);
+    c.rect(-h, h - 4, 30, 4).fill(p.main);
+    for (let i = 0; i < 3; i++) {
+      c.poly([h - 10 - i * 7, -h, h - 6 - i * 7, -h, h - 9 - i * 7, -h + 4, h - 13 - i * 7, -h + 4]).fill(HAZARD);
+      c.poly([h - 10 - i * 7, h, h - 6 - i * 7, h, h - 9 - i * 7, h - 4, h - 13 - i * 7, h - 4]).fill(HAZARD);
+    }
+    c.circle(-h + 5, -h + 18, 4).fill(M2);
+  },
+  rotor(c, p) {
+    // portal kran: strela
+    c.rect(-2, -2, 30, 4).fill(HAZARD);
+    for (let x = 2; x < 28; x += 5) c.moveTo(x, -2).lineTo(x + 2.5, 2).stroke({ width: 0.8, color: M0 });
+    c.rect(-2, -2, 30, 4).stroke({ width: 0.8, color: 0x000000, alpha: 0.6 });
+    c.circle(0, 0, 4.5).fill(p.dark);
+    c.circle(0, 0, 2).fill(M4);
+  },
+  rotorX: -42, rotorY: -24, rotorSpeed: 0.35,
+  lights(c) {
+    for (const [x, y] of [[44, -44], [44, 44], [-44, 44]]) c.circle(x, y, 1.8).fill(0xffd27a);
+  },
+};
+
+const shipyardT2: Spec = {
+  ...shipyard,
+  body(c, p, s) {
+    shipyard.body(c, p, s);
+    const h = s / 2 - 1;
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) c.poly([sx * h, sy * h, sx * (h - 9), sy * h, sx * h, sy * (h - 9)]).fill(HAZARD);
+    c.circle(h - 6, -h + 18, 4).fill(M2);
+    c.circle(h - 6, h - 18, 4).fill(M2);
+  },
+  rotorSpeed: 0.45,
+};
+
+const shipyardT3: Spec = {
+  ...shipyard,
+  body(c, p, s) {
+    shipyardT2.body(c, p, s);
+    const h = s / 2 - 1;
+    goldCorners(c, h, 8);
+    c.rect(-h + 10, -h + 12, h * 2 - 10, h * 2 - 24).stroke({ width: 1.4, color: GOLD, alpha: 0.85 });
+  },
+  rotorSpeed: 0.55,
+};
+
 /** Lazer qalqon tanki: g'ildirakli shassi, gumbazsimon qalqon emitteri. */
 const pdTank: Spec = {
   muzzleLen: 8,
@@ -1643,7 +1822,9 @@ export const SPECS: Record<string, Spec> = {
   heavy_gunship: heavyGunship, heavy_bomber: heavyBomber,
   builder, scout, light_tank: lightTank, heavy_tank: heavyTank, artillery, aa_truck: aaTruck, hover,
   gunship, bomber, interceptor, titan,
-  laser_turret: laserTurret, nuke_silo: nukeSilo, pd_tank: pdTank, drone, transport,
+  laser_turret: laserTurret, nuke_silo: nukeSilo, anti_nuke: antiNuke,
+  shipyard, shipyard_t2: shipyardT2, shipyard_t3: shipyardT3,
+  patrol_boat: patrolBoat, frigate, destroyer, missile_cruiser: missileCruiser, battleship, pd_tank: pdTank, drone, transport,
 };
 
 export function specOf(defId: string, building: boolean): Spec {

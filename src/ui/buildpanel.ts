@@ -7,6 +7,7 @@ import { LOCAL_TEAM, type GameCtx } from './ctx';
 import { fmtNum, h, setAttr, setClass, setStyle, setText } from './dom';
 import { UI_EXTRA_ICONS, defIcon } from './icons';
 import type { Tooltip } from './tooltip';
+import { panelDrag } from './drag';
 
 type Spec =
   | { kind: 'build'; items: string[] }
@@ -144,9 +145,11 @@ export class BuildPanel {
     let longFired = false;
     let touchTip = false; // sensor: maslahat faqat bosib turilganda — qo'yib yuborilsa yopiladi
     let lastTouch = false;
+    let dragged = false;
     b.addEventListener('click', (e) => {
-      if (longFired) {
+      if (longFired || dragged) {
         longFired = false;
+        dragged = false; // sudrash tugagach keladigan "click" — e'tiborsiz
         return;
       }
       this.activate(it.id, e.shiftKey ? 5 : 1);
@@ -160,6 +163,21 @@ export class BuildPanel {
     // Sensor: uzoq bosish — bitta bekor qilish (ishlab chiqarishda) yoki ma'lumot
     b.addEventListener('pointerdown', (e) => {
       lastTouch = e.pointerType !== 'mouse';
+      if (e.button === 0 && this.canDrag(it.id)) {
+        dragged = false;
+        panelDrag({
+          btn: b,
+          down: e,
+          icon: defIcon(it.id),
+          onStart: () => {
+            dragged = true;
+            window.clearTimeout(longTimer);
+            this.tip.hide();
+          },
+          onMove: (p) => this.ctrl.dragFromPanel(it.id, p?.sx ?? null, p?.sy ?? null),
+          onDrop: (p) => this.ctrl.dropFromPanel(p?.sx ?? null, p?.sy ?? null),
+        });
+      }
       if (e.pointerType === 'mouse') return;
       longFired = false;
       window.clearTimeout(longTimer);
@@ -211,6 +229,15 @@ export class BuildPanel {
       affordable: credits >= d.cost,
       hotkey: d.hotkey,
     });
+  }
+
+  /** Kartani xaritaga sudrash mumkinmi: bino (ochilgan) yoki tayyor atom raketa. */
+  private canDrag(id: string): boolean {
+    const d = getDef(id);
+    const sp = this.spec;
+    if (sp.kind === 'build') return !d.upgradeFrom && this.ctx.world.isUnlocked(id, LOCAL_TEAM);
+    if (sp.kind === 'produce') return d.category === 'missile' && !!d.weapon && sp.factories.some((f) => f.ammo > 0);
+    return false;
   }
 
   private activate(id: string, n: number): void {

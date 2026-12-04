@@ -196,15 +196,15 @@ export class World implements WorldView {
     this.rng = new Rng(this.seed ^ 0x9e3779b9);
     let maxTeam = 0;
     for (const p of setup.players) maxTeam = Math.max(maxTeam, p.team);
-    const pc = clamp(Math.max(setup.players.length, maxTeam + 1), 2, 4);
-    this.map = GameMap.generate(this.seed, setup.mapW ?? 80, setup.mapH ?? 60, pc);
+    const pc = clamp(Math.max(setup.players.length, maxTeam + 1), 2, 6);
+    this.map = GameMap.generate(this.seed, setup.mapW ?? 80, setup.mapH ?? 60, pc, setup.mapWater ?? 0);
     this.tgrid = new SpatialGrid(this.map.w * TILE, this.map.h * TILE, 4000);
     this.sgrid = new SpatialGrid(this.map.w * TILE, this.map.h * TILE, 2000);
     this.tileCount = new Uint16Array(this.map.w * this.map.h);
     const sorted = [...setup.players].sort((a, b) => a.team - b.team);
     for (const ps of sorted) {
       if (this.playerByTeam[ps.team]) continue; // takroriy jamoa
-      const p: Player = { team: ps.team, ai: ps.ai, credits: setup.startCredits | 0, alive: true };
+      const p: Player = { team: ps.team, ally: (ps.ally ?? ps.team) | 0, ai: ps.ai, credits: setup.startCredits | 0, alive: true };
       this.players.push(p);
       this.playerByTeam[ps.team] = p;
       this.ais[ps.team] = ps.ai ? new AiController(ps.team, ps.ai, (this.seed ^ Math.imul(ps.team + 1, 0x9e3779b1)) >>> 0) : null;
@@ -279,7 +279,10 @@ export class World implements WorldView {
   }
 
   isEnemy(a: number, b: number): boolean {
-    return a !== b;
+    if (a === b) return false;
+    const pa = this.playerByTeam[a];
+    const pb = this.playerByTeam[b];
+    return !pa || !pb || pa.ally !== pb.ally;
   }
 
   isUnlocked(defId: string, team: number): boolean {
@@ -303,13 +306,26 @@ export class World implements WorldView {
         if (!m.inBounds(x, y)) return false;
         const i = y * m.w + x;
         const t = m.terrain[i];
-        if (t !== Terrain.Ground && t !== Terrain.Sand) return false;
+        if (d.onWater ? t !== Terrain.Water : t !== Terrain.Ground && t !== Terrain.Sand) return false;
         if (m.occupant[i] !== 0) return false;
         const node = m.resourceAt(x, y);
         if (d.onResource) {
           if (!node || node.extractorId !== 0) return false;
         } else if (node) return false; // resurs nuqtasini oddiy bino bilan to'sib bo'lmaydi
       }
+    }
+    // kema zavodi: qirg'oqda bo'lishi kerak (quruvchi quruqlikdan yetib borsin), atrofida suv ham bo'lsin (kemalar chiqsin)
+    if (d.onWater) {
+      let shore = false;
+      let sea = false;
+      for (let y = ty - 1; y <= ty + s; y++)
+        for (let x = tx - 1; x <= tx + s; x++) {
+          if ((x >= tx && x < tx + s && y >= ty && y < ty + s) || !m.inBounds(x, y)) continue;
+          const t = m.terrain[y * m.w + x];
+          if (t === Terrain.Ground || t === Terrain.Sand) shore = true;
+          else if (t === Terrain.Water && m.occupant[y * m.w + x] === 0) sea = true;
+        }
+      if (!shore || !sea) return false;
     }
     return true;
   }
@@ -321,6 +337,7 @@ export class World implements WorldView {
     h.add(this.winner);
     for (const p of this.players) {
       h.add(p.team);
+      h.add(p.ally);
       h.add(p.credits);
       h.add(p.alive ? 1 : 0);
     }
@@ -663,8 +680,11 @@ export class World implements WorldView {
     }
   }
 
-  /** Jamoaga tegishli, tirik ob'ektlar (id tartibida, takrorlarsiz). */
-  private own(team: number, ids: unknown): SimEntity[] {
+  /**
+   * Buyruq beruvchi boshqara oladigan tirik ob'ektlar: o'ziniki va ittifoqdoshlariniki (id tartibida, takrorlarsiz).
+   * strict — faqat o'ziniki (o'zini portlatish).
+   */
+  private own(team: number, ids: unknown, strict = false): SimEntity[] {
     if (!Array.isArray(ids)) return [];
     const sorted = ids.filter((x) => typeof x === 'number').sort((a, b) => a - b);
     const out: SimEntity[] = [];
@@ -673,7 +693,7 @@ export class World implements WorldView {
       if (id === prev) continue;
       prev = id;
       const e = this.entityById(id);
-      if (e && e.team === team && e.hp > 0) out.push(e);
+      if (e && e.hp > 0 && (e.team === team || (!strict && !this.isEnemy(team, e.team)))) out.push(e);
     }
     return out;
   }
@@ -761,7 +781,7 @@ export class World implements WorldView {
       }
       case 'repair': {
         const t = this.entityById(c.targetId);
-        if (!t || t.hp <= 0 || t.team !== team) return;
+        if (!t || t.hp <= 0 || this.isEnemy(team, t.team)) return;
         for (const e of this.own(team, c.ids)) {
           if (e.building || e.d.buildPower <= 0 || e.id === t.id) continue;
           this.issue(e, { type: 'repair', targetId: t.id }, !!c.queued);
@@ -770,7 +790,7 @@ export class World implements WorldView {
       }
       case 'guard': {
         const t = this.entityById(c.targetId);
-        if (!t || t.hp <= 0 || t.team !== team) return;
+        if (!t || t.hp <= 0 || this.isEnemy(team, t.team)) return;
         for (const e of this.own(team, c.ids)) {
           if (e.building || e.id === t.id) continue;
           this.issue(e, { type: 'guard', targetId: t.id }, !!c.queued);
@@ -823,7 +843,7 @@ export class World implements WorldView {
             }
             if (!best) break;
             const [item] = best.queue.splice(bestIdx, 1);
-            const p = this.player(team);
+            const p = this.player(best.team); // pul zavod egasiga qaytadi (ittifoqdosh bekor qilgan bo'lsa ham)
             if (p) p.credits += item.paid;
           }
         }
@@ -836,11 +856,12 @@ export class World implements WorldView {
         return;
       }
       case 'selfDestruct':
-        for (const e of this.own(team, c.ids)) e.hp = 0;
+        // ittifoqdoshning ob'ektini yo'q qilib bo'lmaydi
+        for (const e of this.own(team, c.ids, true)) e.hp = 0;
         return;
       case 'board': {
         const t = this.entityById(c.targetId);
-        if (!t || t.hp <= 0 || t.team !== team || t.d.capacity <= 0) return;
+        if (!t || t.hp <= 0 || this.isEnemy(team, t.team) || t.d.capacity <= 0) return;
         for (const e of this.own(team, c.ids)) {
           if (e.building || e.id === t.id || cargoSize(e.d) <= 0) continue;
           this.issue(e, { type: 'board', targetId: t.id }, !!c.queued);
@@ -859,7 +880,7 @@ export class World implements WorldView {
       case 'launch': {
         const x = clamp(c.x | 0, 0, this.map.w * TILE - 1);
         const y = clamp(c.y | 0, 0, this.map.h * TILE - 1);
-        const silo = this.own(team, c.ids).find((f) => f.building && this.complete(f) && f.ammo > 0);
+        const silo = this.own(team, c.ids).find((f) => f.building && this.complete(f) && f.ammo > 0 && f.d.builds.includes('nuke'));
         if (silo) this.launchNuke(silo, x, y);
         return;
       }
@@ -868,7 +889,7 @@ export class World implements WorldView {
 
   private isSiteFor(site: SimEntity, team: number, d: EntityDef, tx: number, ty: number): boolean {
     return (
-      site.team === team &&
+      !this.isEnemy(site.team, team) &&
       site.defId === d.id &&
       site.x === tx * TILE + d.size * 500 &&
       site.y === ty * TILE + d.size * 500
@@ -1434,7 +1455,7 @@ export class World implements WorldView {
     if (e.order.type !== 'repair') return;
     e.targetId = 0;
     const t = this.entityById(e.order.targetId);
-    if (!t || t.hp <= 0 || t.team !== e.team || t.id === e.id) {
+    if (!t || t.hp <= 0 || this.isEnemy(e.team, t.team) || t.id === e.id) {
       this.nextOrder(e);
       return;
     }
@@ -1491,7 +1512,7 @@ export class World implements WorldView {
   private guardBehavior(e: SimEntity): void {
     if (e.order.type !== 'guard') return;
     const g = this.entityById(e.order.targetId);
-    if (!g || g.hp <= 0 || g.team !== e.team) {
+    if (!g || g.hp <= 0 || this.isEnemy(e.team, g.team)) {
       this.nextOrder(e);
       return;
     }
@@ -1571,7 +1592,7 @@ export class World implements WorldView {
     const es = this.entities;
     for (let k = 0; k < out.length && !seen; k++) {
       const o = es[out[k]];
-      if (o.team !== team || o.hp <= 0) continue;
+      if (this.isEnemy(team, o.team) || o.hp <= 0) continue; // ittifoqdoshlar ko'rgani ham hisob
       const r = o.building && !this.complete(o) ? Math.min(o.d.sight, o.d.size * 500 + SITE_SIGHT_EXTRA) : o.d.sight;
       if (dist(o.x, o.y, t.x, t.y) - t.d.radius <= r) seen = true;
     }
@@ -1655,6 +1676,10 @@ export class World implements WorldView {
       if (!w || e.hp <= 0) continue;
       if (e.building && !this.complete(e)) continue;
       if (e.cd > 0) e.cd--;
+      if (w.antiNuke) {
+        if (e.cd === 0 && e.ammo > 0 && e.stance !== 'passive' && this.antiNukeShot(e, w)) e.cd = w.cooldown;
+        continue;
+      }
       if (w.intercept) {
         if (e.cd === 0 && e.stance !== 'passive' && this.interceptShot(e, w)) {
           e.cd = w.cooldown;
@@ -1691,7 +1716,7 @@ export class World implements WorldView {
     const r = w.range + e.d.radius;
     for (const p of this.projectiles) {
       if (p.hp <= 0 || !this.isEnemy(e.team, p.team)) continue;
-      if (p.kind === 'flame' || p.kind === 'laser' || p.kind === 'bullet') continue;
+      if (p.kind === 'flame' || p.kind === 'laser' || p.kind === 'bullet' || p.kind === 'antinuke') continue;
       const dx = p.x - e.x;
       const dy = p.y - e.y;
       if (dx > r || -dx > r || dy > r || -dy > r) continue;
@@ -1718,6 +1743,53 @@ export class World implements WorldView {
       this.ev.push({ type: 'intercept', team: e.team, x: best.x, y: best.y, kind: best.kind });
     }
     return true;
+  }
+
+  /**
+   * Atomga qarshi mudofaa: himoya hududiga (w.range) tushadigan va shu radiusga kirib kelgan dushman atom
+   * raketasiga tutuvchi raketa uchiradi (zaxiradan bittasi). Boshqa tutuvchi allaqachon quvayotgan atomga
+   * otilmaydi. true = uchirdi.
+   */
+  private antiNukeShot(e: SimEntity, w: WeaponDef): boolean {
+    const r = w.range;
+    for (const p of this.projectiles) {
+      if (p.kind !== 'nuke' || p.hp <= 0 || !this.isEnemy(e.team, p.team)) continue;
+      if (dist(e.x, e.y, p.tx, p.ty) > r || dist(e.x, e.y, p.x, p.y) > r) continue;
+      let chased = false;
+      for (const q of this.projectiles) {
+        if (q.kind === 'antinuke' && q.targetId === p.id && !this.isEnemy(e.team, q.team)) {
+          chased = true;
+          break;
+        }
+      }
+      if (chased) continue;
+      e.ammo--;
+      e.fx = p.x - e.x;
+      e.fy = p.y - e.y;
+      this.projectiles.push({
+        id: this.nextProjId++,
+        team: e.team,
+        kind: 'antinuke',
+        x: e.x,
+        y: e.y,
+        px: e.x,
+        py: e.y,
+        tx: p.x,
+        ty: p.y,
+        targetId: p.id, // tutuvchi uchun — atom raketaning snaryad id'si
+        damage: 0,
+        splash: 0,
+        speed: w.speed,
+        hitsAir: false,
+        hitsGround: false,
+        hp: 1,
+        bld: 100,
+        src: e.id,
+      });
+      this.ev.push({ type: 'shot', team: e.team, kind: 'missile', x1: e.x, y1: e.y, x2: p.x, y2: p.y, src: e.id });
+      return true;
+    }
+    return false;
   }
 
   /** Atom raketa: stansiyadan nishonga sekin uchadi; lazer qalqonlar urib tushirishi mumkin. */
@@ -1756,7 +1828,7 @@ export class World implements WorldView {
   private boardBehavior(e: SimEntity): void {
     if (e.order.type !== 'board') return;
     const t = this.entityById(e.order.targetId);
-    if (!t || t.hp <= 0 || t.team !== e.team || this.cargoFree(t) < cargoSize(e.d)) {
+    if (!t || t.hp <= 0 || this.isEnemy(e.team, t.team) || this.cargoFree(t) < cargoSize(e.d)) {
       this.nextOrder(e);
       return;
     }
@@ -1947,6 +2019,30 @@ export class World implements WorldView {
     let wi = 0;
     for (let k = 0; k < ps.length; k++) {
       const p = ps[k];
+      if (p.hp <= 0) continue; // shu tikda havoda yo'q qilingan (tutuvchi raketa)
+      if (p.kind === 'antinuke') {
+        // atom raketani quvadi; u yo'qolsa (portladi / lazer urib tushirdi) — tutuvchi ham o'chadi
+        let n: SimProjectile | null = null;
+        for (const q of ps) {
+          if (q.id === p.targetId) {
+            n = q;
+            break;
+          }
+        }
+        if (!n || n.hp <= 0) continue;
+        const d = dist(p.x, p.y, n.x, n.y);
+        if (d <= p.speed) {
+          n.hp = 0;
+          this.ev.push({ type: 'intercept', team: p.team, x: n.x, y: n.y, kind: 'nuke' });
+          continue;
+        }
+        p.tx = n.x;
+        p.ty = n.y;
+        p.x += idiv((n.x - p.x) * p.speed, d);
+        p.y += idiv((n.y - p.y) * p.speed, d);
+        ps[wi++] = p;
+        continue;
+      }
       if (p.kind === 'missile' && p.targetId) {
         const t = this.entityById(p.targetId);
         if (t && t.hp > 0) {
@@ -1959,6 +2055,7 @@ export class World implements WorldView {
         p.x = p.tx;
         p.y = p.ty;
         this.impact(p);
+        p.hp = 0; // portladi (shu tikda uni quvayotgan tutuvchi raketa endi topmaydi)
         continue;
       }
       p.x += idiv((p.tx - p.x) * p.speed, d);
@@ -1966,6 +2063,10 @@ export class World implements WorldView {
       ps[wi++] = p;
     }
     ps.length = wi;
+    // tutuvchi yo'q qilgan atom raketa massivda oldinroq turgan bo'lsa (allaqachon ko'chirilgan) — olib tashlaymiz
+    let wj = 0;
+    for (let k = 0; k < wi; k++) if (ps[k].hp > 0) ps[wj++] = ps[k];
+    ps.length = wj;
   }
 
   private impact(p: SimProjectile): void {
@@ -2045,7 +2146,7 @@ export class World implements WorldView {
         let siteRank = 2;
         for (let i = 0; i < out.length; i++) {
           const u = es[out[i]];
-          if (u.team !== b.team || u.hp <= 0 || u.id === b.id) continue;
+          if (this.isEnemy(u.team, b.team) || u.hp <= 0 || u.id === b.id) continue;
           if (u.building) {
             const unfinished = !this.complete(u);
             if (!unfinished && u.hp >= u.d.hp) continue;
@@ -2090,7 +2191,7 @@ export class World implements WorldView {
       const b = es[k];
       if (!b.building || b.assistId === 0 || b.hp <= 0) continue;
       const t = this.entityById(b.assistId);
-      if (!t || t.hp <= 0 || t.team !== b.team) {
+      if (!t || t.hp <= 0 || this.isEnemy(t.team, b.team)) {
         b.assistId = 0;
         continue;
       }
@@ -2440,7 +2541,8 @@ export class World implements WorldView {
     ps.length = wi;
     if (this.winner >= 0) return;
     const alive = this.players.filter((p) => p.alive);
-    if (alive.length === 1) this.winner = alive[0].team;
+    // g'alaba: tirik qolganlarning hammasi bitta ittifoqda (winner — shu ittifoqning eng kichik jamoasi)
+    if (alive.length > 0 && alive.every((p) => p.ally === alive[0].ally)) this.winner = alive[0].team;
     else if (alive.length === 0) this.winner = Math.min(...defeatedNow); // durang: shu tikda yutqazganlarning eng kichigi
   }
 }

@@ -10,16 +10,30 @@ export interface MapPreset {
   seed: number;
   w: number;
   h: number;
+  /** Suv: 0 — oddiy, 1 — markaziy dengiz va ko'rfazlar, 2 — katta dengiz va orollar (kema zavodi uchun). */
+  water: number;
+  /** Shu xaritada eng ko'pi bilan nechta o'yinchi. */
+  maxPlayers: number;
 }
 
 export const MAPS: MapPreset[] = [
-  { id: 'river', name: "Daryo bo'yi", desc: "Ko'llar va daryo, kechuvlar orqali jang.", seed: 74227, w: 80, h: 60 },
-  { id: 'gorge', name: 'Qoyali dara', desc: "Tor o'tish joylari, mudofaa uchun qulay.", seed: 62294, w: 80, h: 60 },
-  { id: 'field', name: 'Ochiq dala', desc: "Kam to'siq — tez va to'g'ridan-to'g'ri hujumlar.", seed: 51419, w: 80, h: 60 },
-  { id: 'dunes', name: 'Qumli chegara', desc: "Qum barxanlari va sayoz suvlar.", seed: 82037, w: 80, h: 60 },
-  { id: 'skirmish', name: "Kichik to'qnashuv", desc: "Kichik xarita, qisqa o'yin.", seed: 23757, w: 64, h: 48 },
-  { id: 'front', name: 'Katta front', desc: "Katta xarita, uzoq o'yin va ko'p resurs.", seed: 97984, w: 112, h: 80 },
+  { id: 'river', name: "Daryo bo'yi", desc: "Ko'llar va daryo, kechuvlar orqali jang.", seed: 74227, w: 80, h: 60, water: 0, maxPlayers: 4 },
+  { id: 'gorge', name: 'Qoyali dara', desc: "Tor o'tish joylari, mudofaa uchun qulay.", seed: 62294, w: 80, h: 60, water: 0, maxPlayers: 4 },
+  { id: 'field', name: 'Ochiq dala', desc: "Kam to'siq — tez va to'g'ridan-to'g'ri hujumlar.", seed: 51419, w: 80, h: 60, water: 0, maxPlayers: 4 },
+  { id: 'dunes', name: 'Qumli chegara', desc: "Qum barxanlari va sayoz suvlar.", seed: 82037, w: 80, h: 60, water: 0, maxPlayers: 4 },
+  { id: 'skirmish', name: "Kichik to'qnashuv", desc: "Kichik xarita, qisqa o'yin.", seed: 23757, w: 64, h: 48, water: 0, maxPlayers: 4 },
+  { id: 'gulf', name: "Ko'rfaz", desc: "Markazda dengiz, har bazaga ko'rfaz: kema zavodi va dengiz jangi.", seed: 31337, w: 96, h: 72, water: 1, maxPlayers: 4 },
+  { id: 'front', name: 'Katta front', desc: "Katta xarita, uzoq o'yin va ko'p resurs. 6 o'yinchigacha.", seed: 97984, w: 112, h: 80, water: 0, maxPlayers: 6 },
+  { id: 'continent', name: 'Katta materik', desc: "Juda katta quruqlik: 6 o'yinchigacha, uzoq o'yin.", seed: 40961, w: 128, h: 96, water: 0, maxPlayers: 6 },
+  { id: 'archipelago', name: 'Arxipelag', desc: "Ulkan dengiz va orollar: flot hal qiladi. 6 o'yinchigacha.", seed: 58111, w: 144, h: 104, water: 2, maxPlayers: 6 },
 ];
+
+/** Shu o'yinchilar soniga mos keladigan birinchi xarita indeksi (cur mos bo'lsa — o'zi). */
+export function fitMapIndex(cur: number, players: number): number {
+  if (MAPS[cur] && MAPS[cur].maxPlayers >= players) return cur;
+  const i = MAPS.findIndex((m) => m.maxPlayers >= players);
+  return i < 0 ? 0 : i;
+}
 
 const TERRAIN_RGB: [number, number, number][] = [
   [62, 84, 52], // Ground
@@ -35,7 +49,7 @@ export function presetMap(p: MapPreset, players: number): GameMap {
   const key = `${p.id}|${players}`;
   let m = cache.get(key);
   if (!m) {
-    m = GameMap.generate(p.seed, p.w, p.h, players);
+    m = GameMap.generate(p.seed, p.w, p.h, players, p.water);
     cache.set(key, m);
   }
   return m;

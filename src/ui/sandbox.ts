@@ -7,11 +7,10 @@ import type { Controller } from './controller';
 import { TEAM_CSS, type GameCtx } from './ctx';
 import { h, setAttr, setClass, setText } from './dom';
 import { defIcon } from './icons';
+import { panelDrag } from './drag';
 
 export const SANDBOX_SPEEDS = [0.25, 0.5, 1, 2, 4];
 
-/** Shuncha piksel siljigach bosish sudrashga aylanadi. */
-const DRAG_PX = 6;
 
 export interface SandboxHooks {
   paused(): boolean;
@@ -281,56 +280,21 @@ export class SandboxPanel {
     this.refreshSpawn();
   }
 
-  /**
-   * Drag & drop: tugmadan xaritaga sudrash. Kursor ortidan ikonka ergashadi, xarita ustida bino arvohi
-   * ko'rinadi; qo'yib yuborilganda xaritada bo'lsa — ob'ekt qo'yiladi. Sensorda vertikal surish ro'yxatni
-   * aylantiradi (brauzer pointercancel yuboradi), gorizontal — sudrash (touch-action: pan-y).
-   */
+  /** Drag & drop: tugmadan xaritaga sudrash; xarita ustida bino arvohi, qo'yib yuborilganda ob'ekt qo'yiladi. */
   private startDrag(defId: string, btn: HTMLElement, down: PointerEvent, onDragStart: () => void): void {
     const team = this.team;
-    const game = document.getElementById('game');
-    let ghost: HTMLElement | null = null;
-    const local = (e: PointerEvent): { sx: number; sy: number } | null => {
-      if (!game) return null;
-      // HUD qatlamlari pointer-events: none — elementFromPoint xarita (canvas) ni qaytaradi
-      const under = document.elementFromPoint(e.clientX, e.clientY);
-      if (!under || !game.contains(under)) return null;
-      const r = game.getBoundingClientRect();
-      return { sx: e.clientX - r.left, sy: e.clientY - r.top };
-    };
-    const move = (e: PointerEvent): void => {
-      if (e.pointerId !== down.pointerId) return;
-      if (!ghost) {
-        if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < DRAG_PX) return;
-        ghost = h('div', { class: 'sb-drag', html: defIcon(defId) });
-        ghost.style.color = TEAM_CSS[team] ?? '#aaa';
-        document.body.append(ghost);
-        onDragStart();
-        try {
-          btn.setPointerCapture(e.pointerId);
-        } catch {
-          // sintetik hodisalar
-        }
-      }
-      ghost.style.transform = `translate(${e.clientX + 12}px, ${e.clientY + 12}px)`;
-      const p = local(e);
-      setClass(ghost, 'over-map', !!p);
-      this.ctrl.dragSpawn(defId, team, p?.sx ?? null, p?.sy ?? null);
-    };
-    const end = (e: PointerEvent): void => {
-      if (e.pointerId !== down.pointerId) return;
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', end);
-      window.removeEventListener('pointercancel', end);
-      if (!ghost) return; // oddiy bosish — click ishlaydi
-      ghost.remove();
-      const p = e.type === 'pointerup' ? local(e) : null;
-      this.ctrl.dropSpawn(p?.sx ?? null, p?.sy ?? null);
-      this.refreshSpawn();
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', end);
-    window.addEventListener('pointercancel', end);
+    panelDrag({
+      btn,
+      down,
+      icon: defIcon(defId),
+      color: TEAM_CSS[team] ?? '#aaa',
+      onStart: onDragStart,
+      onMove: (p) => this.ctrl.dragSpawn(defId, team, p?.sx ?? null, p?.sy ?? null),
+      onDrop: (p) => {
+        this.ctrl.dropSpawn(p?.sx ?? null, p?.sy ?? null);
+        this.refreshSpawn();
+      },
+    });
   }
 
   private refreshSpawn(): void {

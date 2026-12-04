@@ -37,23 +37,32 @@ export interface MapView {
 export type AiLevel = 'easy' | 'normal' | 'hard';
 
 export interface PlayerSetup {
-  team: number; // 0..3; har o'yinchi o'z jamoasida (hozircha ittifoq yo'q)
+  team: number; // 0..5: o'yinchi o'rni (rang, boshlang'ich joy, mulk)
+  /**
+   * Ittifoq: bir xil raqamli o'yinchilar bir-biriga dushman emas, ko'rish maydonini bo'lishadi va
+   * bir-birining birliklarini boshqara oladi (faqat o'zini portlatish — o'zinikini). Berilmasa — team (har kim o'zi uchun).
+   */
+  ally?: number;
   ai: AiLevel | null; // null = odam
 }
 
 export interface GameSetup {
   seed: number;
-  players: PlayerSetup[]; // 2..4
+  players: PlayerSetup[]; // 2..6
   startCredits: number; // masalan 2000
   /** Xarita o'lchami tile'larda. Standart 80x60. */
   mapW?: number;
   mapH?: number;
+  /** Xarita suvi (0 — oddiy, 1 — dengiz, 2 — katta dengiz). */
+  mapWater?: number;
   /** Sinov maydoni (faqat lokal): shtabsiz jamoa mag'lub bo'lmaydi, g'alaba tekshirilmaydi. */
   sandbox?: boolean;
 }
 
 export interface Player {
   team: number;
+  /** Ittifoq raqami (PlayerSetup.ally yoki team). */
+  ally: number;
   ai: AiLevel | null;
   credits: number;
   alive: boolean;
@@ -216,7 +225,7 @@ export interface WorldView {
   canPlace(defId: string, team: number, tx: number, ty: number, ignoreTech?: boolean): boolean;
   /** Bu jamoa hozir shu ta'rifni qura oladimi (requires bajarilganmi). */
   isUnlocked(defId: string, team: number): boolean;
-  /** Ikki jamoa dushmanmi. */
+  /** Ikki jamoa dushmanmi (turli ittifoqda). */
   isEnemy(a: number, b: number): boolean;
   hash(): number;
 }

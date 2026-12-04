@@ -3,7 +3,7 @@
 // Barcha qiymatlar butun sonlar: masofa milli-tile (1 tile = 1000), vaqt tik (1 tik = 50 ms, 20 tik = 1 s).
 
 export type MoveType = 'land' | 'hover' | 'air' | 'water' | 'none'; // 'none' = bino
-export type ProjectileKind = 'bullet' | 'shell' | 'missile' | 'laser' | 'flak' | 'flame' | 'nuke';
+export type ProjectileKind = 'bullet' | 'shell' | 'missile' | 'laser' | 'flak' | 'flame' | 'nuke' | 'antinuke';
 
 export interface WeaponDef {
   range: number; // milli-tile
@@ -31,6 +31,12 @@ export interface WeaponDef {
    * atom raketa) otadi va ularni havoda yo'q qiladi. damage — snaryad "jon"idan ayiriladi.
    */
   intercept?: boolean;
+  /**
+   * Atomga qarshi mudofaa: zaxiradagi tutuvchi raketa bilan himoya hududiga (range radiusiga) tushadigan
+   * dushman atom raketasini quvib, havoda yo'q qiladi. Raketa range ichiga kirgach uchiriladi; bitta
+   * atom raketaga bitta tutuvchi. damage ishlatilmaydi.
+   */
+  antiNuke?: boolean;
 }
 
 export interface EntityDef {
@@ -61,6 +67,8 @@ export interface EntityDef {
   income: number;
   /** Faqat resurs nuqtasi ustiga qurish mumkin. */
   onResource: boolean;
+  /** Faqat suvga, qirg'oq yonida qurish mumkin (kema zavodi). */
+  onWater: boolean;
   /** Mag'lubiyat sharti: bu turdagi ob'ekt(lar) qolmasa jamoa yutqazadi. */
   isCommander: boolean;
   /** Klaviatura tugmasi (qurish menyusida). */
@@ -124,6 +132,7 @@ function def(d: DefInput): EntityDef {
     buildPower: 0,
     income: 0,
     onResource: false,
+    onWater: false,
     healRange: 0,
     healRate: 0,
     healTargets: 4,
@@ -135,7 +144,8 @@ function def(d: DefInput): EntityDef {
   };
   // Qurolli bino (turret/zenit/shtab) o'zi otadigan masofani ko'radi: aks holda tuman ichidagi
   // ko'rinmas nishonga otib, o'yinchi o'q qayoqqa ketayotganini ko'rmasdi.
-  if (isB && r.weapon) r.sight = Math.max(r.sight, r.weapon.range + 1000);
+  // (Atomga qarshi mudofaa bundan mustasno: uning masofasi — himoya hududi, ko'rish emas.)
+  if (isB && r.weapon && !r.weapon.antiNuke) r.sight = Math.max(r.sight, r.weapon.range + 1000);
   return r;
 }
 
@@ -201,6 +211,21 @@ const BUILDINGS: EntityDef[] = [
     category: 'building', hp: 3600, cost: 1400, buildTime: 480, size: 3, armor: 7, hotkey: 'u',
     builds: ['builder', 'scout', 'light_tank', 'heavy_tank', 'artillery', 'aa_truck', 'hover', 'flame_tank', 'laser_tank', 'pd_tank', 'missile_tank', 'mammoth'],
     upgradeFrom: 'factory_land_t2', requires: 'lab',
+  }),
+  def({
+    id: 'shipyard', name: 'Kema zavodi', desc: "Suvga, qirg'oq yonida quriladi. Patrul kateri va fregat chiqaradi; yangilanadi.",
+    category: 'building', hp: 1700, cost: 450, buildTime: 280, size: 3, armor: 3, hotkey: 'v', onWater: true, requires: 'factory_land',
+    builds: ['patrol_boat', 'frigate', 'shipyard_t2'],
+  }),
+  def({
+    id: 'shipyard_t2', name: 'Kema zavodi T2', desc: "Yangilangan kema zavodi: esminets ochiladi. Oldingi kemalar ham chiqariladi.",
+    category: 'building', hp: 2500, cost: 800, buildTime: 380, size: 3, armor: 5, hotkey: 'u', onWater: true,
+    builds: ['patrol_boat', 'frigate', 'destroyer', 'shipyard_t3'], upgradeFrom: 'shipyard',
+  }),
+  def({
+    id: 'shipyard_t3', name: 'Kema zavodi T3', desc: "Eng yuqori darajadagi kema zavodi: linkor va raketa kreyseri. Tajriba markazi kerak.",
+    category: 'building', hp: 3400, cost: 1400, buildTime: 480, size: 3, armor: 7, hotkey: 'u', onWater: true,
+    builds: ['patrol_boat', 'frigate', 'destroyer', 'missile_cruiser', 'battleship'], upgradeFrom: 'shipyard_t2', requires: 'lab',
   }),
   def({
     id: 'factory_air', name: 'Aerodrom', desc: 'Vertolyot va samolyotlar.',
@@ -301,6 +326,13 @@ const BUILDINGS: EntityDef[] = [
     builds: ['nuke'], stockMax: 3,
   }),
   def({
+    id: 'anti_nuke', name: 'Atomga qarshi mudofaa',
+    desc: "Tutuvchi raketalar ishlab chiqaradi (2 tagacha zaxira). Himoya hududiga tushadigan dushman atom raketasini avtomatik urib tushiradi: bitta raketa — bitta atom.",
+    category: 'building', hp: 2400, cost: 1200, buildTime: 450, size: 2, armor: 6, hotkey: 'k', requires: 'lab',
+    builds: ['anti_missile'], stockMax: 2,
+    weapon: W({ range: 16000, damage: 0, cooldown: 20, projectile: 'antinuke', speed: 480, targetsGround: false, antiNuke: true }),
+  }),
+  def({
     id: 'wall', name: 'Devor', desc: "Arzon to'siq.",
     category: 'building', hp: 600, cost: 25, buildTime: 30, size: 1, armor: 8, hotkey: 'w', sight: 2000,
   }),
@@ -311,7 +343,7 @@ const UNITS: EntityDef[] = [
   def({
     id: 'builder', name: 'Quruvchi', desc: "Binolar quradi va ta'mirlaydi.",
     category: 'unit', hp: 300, cost: 150, buildTime: 120, speed: 80, radius: 380, hotkey: 'b',
-    buildPower: 1, builds: ['extractor', 'factory_land', 'factory_air', 'lab', 'repair_bay', 'mint', 'turret', 'aa_turret', 'laser_turret', 'nuke_silo', 'wall'],
+    buildPower: 1, builds: ['extractor', 'factory_land', 'factory_air', 'lab', 'repair_bay', 'mint', 'turret', 'aa_turret', 'laser_turret', 'nuke_silo', 'anti_nuke', 'shipyard', 'wall'],
   }),
   def({
     id: 'scout', name: 'Razvedka', desc: "Tez va arzon, uzoqni ko'radi: razvedka, ekstraktor va quruvchilarga hujum uchun. Zirhga ojiz.",
@@ -337,6 +369,32 @@ const UNITS: EntityDef[] = [
     id: 'aa_truck', name: 'Zenit mashinasi', desc: "Havo nishonlariga qarshi: ikki raketa blokidan navbat bilan otadi.",
     category: 'unit', hp: 260, cost: 200, buildTime: 100, speed: 85, radius: 330, armor: 1, hotkey: 't',
     weapon: W({ range: 8500, damage: 14, cooldown: 5, projectile: 'missile', speed: 600, targetsGround: false, targetsAir: true, barrels: [-86, 86] }),
+  }),
+  // ---- kemalar (faqat suvda yuradi)
+  def({
+    id: 'patrol_boat', name: 'Patrul kateri', desc: "Tez va arzon: pulemyot, qirg'oqdagi yengil nishonlar va boshqa kateralarga qarshi.",
+    category: 'unit', hp: 420, cost: 200, buildTime: 130, speed: 120, radius: 420, armor: 2, move: 'water', hotkey: 'q', sight: 8000,
+    weapon: W({ range: 5500, damage: 10, cooldown: 5 }),
+  }),
+  def({
+    id: 'frigate', name: 'Fregat', desc: "Raketalar: suv, quruqlik va havodagi nishonlarga. Flotni samolyotlardan himoya qiladi.",
+    category: 'unit', hp: 900, cost: 420, buildTime: 220, speed: 85, radius: 520, armor: 4, move: 'water', hotkey: 'w', sight: 9000,
+    weapon: W({ range: 8000, damage: 15, cooldown: 8, projectile: 'missile', speed: 600, targetsAir: true, barrels: [-120, 120] }),
+  }),
+  def({
+    id: 'destroyer', name: 'Esminets', desc: "Og'ir zirhli kema, ikki stvolli to'p: kemalar va qirg'oq mudofaasini yanchadi.",
+    category: 'unit', hp: 2000, cost: 760, buildTime: 330, speed: 70, radius: 620, armor: 8, move: 'water', hotkey: 'e', sight: 9000,
+    weapon: W({ range: 7500, damage: 55, cooldown: 20, projectile: 'shell', speed: 380, splash: 250, barrels: [-130, 130] }),
+  }),
+  def({
+    id: 'missile_cruiser', name: 'Raketa kreyseri', desc: "Uzoq masofali raketa zalpi: quruqlik, suv va havo nishonlari. Yaqin jangda zaif.",
+    category: 'unit', hp: 2300, cost: 1150, buildTime: 460, speed: 60, radius: 680, armor: 6, move: 'water', hotkey: 't', sight: 10000,
+    weapon: W({ range: 11500, minRange: 2000, damage: 30, cooldown: 16, projectile: 'missile', speed: 540, splash: 400, targetsAir: true, vsBuilding: 120, barrels: [-170, 0, 170] }),
+  }),
+  def({
+    id: 'battleship', name: 'Linkor', desc: "Suzuvchi qal'a: juda uzoqqa otadigan uch stvolli to'p, qalin zirh. Qirg'oqdagi bazalarni vayron qiladi.",
+    category: 'unit', hp: 5200, cost: 1800, buildTime: 620, speed: 42, radius: 780, armor: 13, move: 'water', hotkey: 'r', sight: 10000,
+    weapon: W({ range: 13500, minRange: 2500, damage: 110, cooldown: 48, projectile: 'shell', speed: 320, splash: 650, vsBuilding: 160, barrels: [-190, 0, 190] }),
   }),
   def({
     id: 'hover', name: 'Hovercraft', desc: "Suv va quruqlikda yuradi.",
@@ -418,6 +476,10 @@ const MISSILES: EntityDef[] = [
     // hp: bitta lazer turret yaqinlashib kelayotgan raketaga ~450 zarar ulguradi — 3 tasi kerak
     category: 'missile', hp: 1200, cost: 1500, buildTime: 1200, hotkey: 'n',
     weapon: W({ range: 0, damage: 5000, cooldown: 0, projectile: 'nuke', speed: 140, splash: 6000, targetsAir: true }),
+  }),
+  def({
+    id: 'anti_missile', name: 'Tutuvchi raketa', desc: "Atomga qarshi mudofaaning zaxirasi: himoya hududiga kelgan dushman atom raketasini avtomatik quvib, havoda yo'q qiladi.",
+    category: 'missile', hp: 1, cost: 600, buildTime: 500, hotkey: 'a',
   }),
 ];
 
