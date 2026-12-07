@@ -711,7 +711,7 @@ export class Screens {
       ["Ta'mirlash", "Ta'mirlash maskani radiusdagi o'z birliklarini bepul davolaydi (yashil nurlar); quruvchi — shikastlangan ob'ektni bosing"],
       ['Zirh', "Har zarbadan qat'iy son ayiradi (kamida 20% o'tadi) — mayda o'qlar og'ir zirhga kam ta'sir qiladi"],
       ['Artilleriya', "Ko'rishidan uzoqqa otadi, lekin faqat jamoangiz ko'rib turgan nishonga — oldinga razvedka yuboring"],
-      ['Lazer qalqon', "Lazer turret va qalqon tanki dushman snaryad va raketalarini havoda urib tushiradi; atom raketaga qarshi bir nechtasi kerak"],
+      ['Lazer qalqon', "Lazer turret va qalqon tanki dushman snaryad va raketalarini havoda urib tushiradi; atom raketaga ta'sir qilmaydi"],
       ['Atom raketa', "Tajriba markazidan keyin Atom stansiyasini quring; raketa ~60 s da tayyorlanadi, nishon doirasini hamma ko'radi"],
       ['Atomga qarshi mudofaa', `Tutuvchi raketalar ishlab chiqaradi (zaxira ${getDef('anti_nuke').stockMax}). ${getDef('anti_nuke').weapon!.range / 1000} katak radiusga tushadigan atomni avtomatik urib tushiradi: bitta raketa — bitta atom`],
       ['Binolarga ×', "Artilleriya, bombardimonchi va olovli tank binolarga ko'proq, vertolyotlar kamroq zarar beradi"],

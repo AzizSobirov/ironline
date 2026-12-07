@@ -14,6 +14,8 @@ export const FOG_VISIBLE = 2;
 const RECOMPUTE_MS = 100;
 /** Qurilayotgan bino ko'rish radiusi (tile, footprint yarmiga qo'shiladi). */
 const SITE_SIGHT_EXTRA = 1.5;
+/** Uchayotgan o'z/ittifoqchi atom raketasi atrofida ochiladigan radius (tile). */
+const NUKE_SIGHT = 4;
 
 /** Dushman binosining so'nggi ko'rilgan holati. */
 export interface BuildingMemo {
@@ -122,8 +124,31 @@ export class Fog implements FogView {
     return m;
   }
 
-  private recompute(world: WorldView): void {
+  /**
+   * Milli-tile nuqta atrofida r tile radiusli doirani ko'rinadigan qiladi.
+   * remember = true — doimiy ochiladi (o'rganilgan joy keyin ham ochiq qoladi).
+   */
+  private revealCircle(mx: number, my: number, r: number, remember: boolean): void {
     const { w, h } = this;
+    const st = this.state;
+    const ex = this.explored;
+    const m = this.mask(r);
+    const n = (m.length - 1) >> 1;
+    const cx = Math.floor(mx / 1000);
+    const cy = Math.floor(my / 1000);
+    const y0 = Math.max(0, cy - n), y1 = Math.min(h - 1, cy + n);
+    for (let y = y0; y <= y1; y++) {
+      const hw = m[y - cy + n];
+      const x0 = Math.max(0, cx - hw), x1 = Math.min(w - 1, cx + hw);
+      if (x0 > x1) continue;
+      const row = y * w;
+      st.fill(FOG_VISIBLE, row + x0, row + x1 + 1);
+      if (remember) ex.fill(1, row + x0, row + x1 + 1);
+    }
+  }
+
+  private recompute(world: WorldView): void {
+    const { w } = this;
     const st = this.state;
     const ex = this.explored;
     st.fill(0);
@@ -136,21 +161,17 @@ export class Fog implements FogView {
       let r = d.sight / 1000;
       if (d.category === 'building' && !world.isComplete(e)) r = Math.min(r, d.size / 2 + SITE_SIGHT_EXTRA);
       if (r <= 0) continue;
-      const m = this.mask(r);
-      const n = (m.length - 1) >> 1;
-      const cx = Math.floor(e.x / 1000);
-      const cy = Math.floor(e.y / 1000);
-      const y0 = Math.max(0, cy - n), y1 = Math.min(h - 1, cy + n);
-      for (let y = y0; y <= y1; y++) {
-        const hw = m[y - cy + n];
-        const x0 = Math.max(0, cx - hw), x1 = Math.min(w - 1, cx + hw);
-        if (x0 > x1) continue;
-        const row = y * w;
-        st.fill(FOG_VISIBLE, row + x0, row + x1 + 1);
-        ex.fill(1, row + x0, row + x1 + 1);
-      }
+      this.revealCircle(e.x, e.y, r, true);
     }
-    for (let i = 0; i < st.length; i++) if (st[i] === 0 && ex[i]) st[i] = FOG_EXPLORED;
+    // Birliklar bir marta borgan joy ochiq qoladi (ortga qaytganda ham tuman yopilmaydi)
+    for (let i = 0; i < st.length; i++) if (ex[i]) st[i] = FOG_VISIBLE;
+    // Uchayotgan o'z/ittifoqchi atom raketasi yo'lini ochib boradi; portlasa yoki urib tushirilsa
+    // snaryad yo'qoladi va tuman yana yopiladi.
+    for (const p of world.projectiles) {
+      if (p.kind !== 'nuke' || p.hp <= 0) continue;
+      if (p.team !== team && world.isEnemy(team, p.team)) continue;
+      this.revealCircle(p.x, p.y, NUKE_SIGHT, false);
+    }
 
     // 2) Dushman binolari xotirasi
     for (const e of world.entities) {

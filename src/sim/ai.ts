@@ -1339,16 +1339,13 @@ export class AiController {
     let bestV = 1500;
     let bestN = 1;
     for (const c of s.enemyBuildings) {
-      let shields = 0;
-      for (const t of s.enemyLaserTurrets) if (d2(c.x, c.y, t.x, t.y) < 13 * TILE * 13 * TILE) shields++;
-      for (const u of s.enemyUnits) if (u.defId === 'pd_tank' && d2(c.x, c.y, u.x, u.y) < 9 * TILE * 9 * TILE) shields++;
       // atomga qarshi mudofaa: har tayyor tutuvchi raketa bitta atomni yutadi
       let anti = 0;
       for (const a of s.enemyAntiNukes) {
         const ar = getDef(a.defId).weapon!.range;
         if (d2(c.x, c.y, a.x, a.y) <= ar * ar) anti += a.ammo;
       }
-      const need = idiv(shields * 3, 8) + 1 + anti;
+      const need = 1 + anti;
       if (need > ammo) continue;
       let v = 0;
       for (const b of s.enemyBuildings) {
@@ -1357,6 +1354,11 @@ export class AiController {
         v += fullCost(b.defId) + (d.isCommander ? 3000 : 0) + (d.builds.includes('builder') ? 1000 : 0);
       }
       for (const u of s.enemyUnits) if (d2(c.x, c.y, u.x, u.y) < R * R) v += valueOf(u);
+      // atom o'zimiznikilarni ham yo'q qiladi — o'z/ittifoqchi qo'shin va binolar yaqin bo'lsa qimmatga tushadi
+      for (const e of w.entities) {
+        if (e.hp <= 0 || w.isEnemy(this.team, e.team) || d2(c.x, c.y, e.x, e.y) >= R * R) continue;
+        v -= 2 * (w.isBuilding(e) ? fullCost(e.defId) : valueOf(e));
+      }
       // har raketa ~2500 "turadi": zalp faqat nishon arzisa
       v = v - (need - 1) * 2500 + this.rng.int(300);
       if (v > bestV) {

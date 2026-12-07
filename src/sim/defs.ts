@@ -316,12 +316,12 @@ const BUILDINGS: EntityDef[] = [
     upgradeFrom: 'mint_t2', requires: 'lab',
   }),
   def({
-    id: 'laser_turret', name: 'Lazer turret', desc: "Lazer qalqon: dushman snaryadlari, raketalari va atom raketasini havoda urib tushiradi. Ob'ektlarga otmaydi.",
+    id: 'laser_turret', name: 'Lazer turret', desc: "Lazer qalqon: dushman snaryadlari va raketalarini havoda urib tushiradi (atom raketani emas). Ob'ektlarga otmaydi.",
     category: 'building', hp: 1200, cost: 450, buildTime: 200, size: 1, armor: 6, hotkey: 'd', requires: 'factory_land',
     weapon: W({ range: 8000, damage: 40, cooldown: 5, projectile: 'laser', targetsGround: false, intercept: true }),
   }),
   def({
-    id: 'nuke_silo', name: 'Atom stansiyasi', desc: "Atom raketalarini ishlab chiqaradi (3 tagacha zaxira). Raketa xaritaning istalgan nuqtasiga uchiriladi; lazer turretlar uni urib tushirishi mumkin.",
+    id: 'nuke_silo', name: 'Atom stansiyasi', desc: "Atom raketalarini ishlab chiqaradi (3 tagacha zaxira). Raketa xaritaning istalgan nuqtasiga uchiriladi; uni faqat atomga qarshi mudofaa urib tushira oladi.",
     category: 'building', hp: 3000, cost: 2000, buildTime: 600, size: 3, armor: 6, hotkey: 'n', requires: 'lab',
     builds: ['nuke'], stockMax: 3,
   }),
@@ -472,8 +472,7 @@ const UNITS: EntityDef[] = [
 // hp — uchib ketayotgan raketaning "joni" (lazer qalqon shuni kamaytiradi). weapon — portlash.
 const MISSILES: EntityDef[] = [
   def({
-    id: 'nuke', name: 'Atom raketa', desc: "Juda katta radiusdagi portlash: bazani bir zarbada vayron qiladi. Atom stansiyasidan istalgan nuqtaga uchiriladi.",
-    // hp: bitta lazer turret yaqinlashib kelayotgan raketaga ~450 zarar ulguradi — 3 tasi kerak
+    id: 'nuke', name: 'Atom raketa', desc: "Juda katta radiusdagi portlash: bazani bir zarbada vayron qiladi. Portlash hududidagi hamma narsani, o'zingiznikini ham yo'q qiladi. Atom stansiyasidan istalgan nuqtaga uchiriladi.",
     category: 'missile', hp: 1200, cost: 1500, buildTime: 1200, hotkey: 'n',
     weapon: W({ range: 0, damage: 5000, cooldown: 0, projectile: 'nuke', speed: 140, splash: 6000, targetsAir: true }),
   }),

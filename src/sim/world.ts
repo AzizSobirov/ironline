@@ -1707,7 +1707,7 @@ export class World implements WorldView {
 
   /**
    * Lazer qalqon: masofadagi, o'z hududiga (qalqon masofasi + portlash radiusi) tushadigan dushman
-   * snaryadlaridan biriga otadi (atom raketa birinchi, keyin eng yaqini).
+   * snaryadlaridan eng yaqiniga otadi. Atom raketaga otmaydi — uni faqat atomga qarshi mudofaa tutadi.
    * Bir zumda: snaryad joni kamayadi, 0 ga tushsa — havoda portlaydi (zararsiz). true = otdi.
    */
   private interceptShot(e: SimEntity, w: WeaponDef): boolean {
@@ -1716,7 +1716,7 @@ export class World implements WorldView {
     const r = w.range + e.d.radius;
     for (const p of this.projectiles) {
       if (p.hp <= 0 || !this.isEnemy(e.team, p.team)) continue;
-      if (p.kind === 'flame' || p.kind === 'laser' || p.kind === 'bullet' || p.kind === 'antinuke') continue;
+      if (p.kind === 'flame' || p.kind === 'laser' || p.kind === 'bullet' || p.kind === 'antinuke' || p.kind === 'nuke') continue;
       const dx = p.x - e.x;
       const dy = p.y - e.y;
       if (dx > r || -dx > r || dy > r || -dy > r) continue;
@@ -1727,9 +1727,7 @@ export class World implements WorldView {
       const ex = p.tx - e.x;
       const ey = p.ty - e.y;
       if (ex > reach || -ex > reach || ey > reach || -ey > reach || dist(e.x, e.y, p.tx, p.ty) > reach) continue;
-      const nuke = p.kind === 'nuke';
-      const bestNuke = !!best && best.kind === 'nuke';
-      if (best && (bestNuke && !nuke || (bestNuke === nuke && d >= bestD))) continue;
+      if (best && d >= bestD) continue;
       best = p;
       bestD = d;
     }
@@ -1792,7 +1790,7 @@ export class World implements WorldView {
     return false;
   }
 
-  /** Atom raketa: stansiyadan nishonga sekin uchadi; lazer qalqonlar urib tushirishi mumkin. */
+  /** Atom raketa: stansiyadan nishonga sekin uchadi; faqat atomga qarshi mudofaa urib tushiradi. */
   private launchNuke(silo: SimEntity, x: number, y: number): void {
     const d = DEFS.nuke;
     const w = d.weapon!;
@@ -2021,7 +2019,7 @@ export class World implements WorldView {
       const p = ps[k];
       if (p.hp <= 0) continue; // shu tikda havoda yo'q qilingan (tutuvchi raketa)
       if (p.kind === 'antinuke') {
-        // atom raketani quvadi; u yo'qolsa (portladi / lazer urib tushirdi) — tutuvchi ham o'chadi
+        // atom raketani quvadi; u yo'qolsa (portladi / boshqa tutuvchi urib tushirdi) — tutuvchi ham o'chadi
         let n: SimProjectile | null = null;
         for (const q of ps) {
           if (q.id === p.targetId) {
@@ -2081,18 +2079,19 @@ export class World implements WorldView {
         }
       }
     }
-    if (p.splash > 0) this.splash(p.team, p.x, p.y, p.splash, p.damage, p.hitsAir, p.hitsGround, directId, p.bld, p.src);
+    // atom portlashi hammaga tegadi — o'zimiz va ittifoqchilar ham
+    if (p.splash > 0) this.splash(p.team, p.x, p.y, p.splash, p.damage, p.hitsAir, p.hitsGround, directId, p.bld, p.src, p.kind === 'nuke');
     this.ev.push({ type: 'hit', x: p.x, y: p.y, splash: p.splash, team: p.team });
   }
 
-  /** Portlash: faqat dushmanlarga, chiziqli kamayish bilan. */
-  private splash(team: number, x: number, y: number, r: number, dmg: number, air: boolean, ground: boolean, exclude: number, bld: number, src: number): void {
+  /** Portlash: chiziqli kamayish bilan; odatda faqat dushmanlarga, all = true bo'lsa hammaga (atom). */
+  private splash(team: number, x: number, y: number, r: number, dmg: number, air: boolean, ground: boolean, exclude: number, bld: number, src: number, all = false): void {
     const out: number[] = [];
     this.tgrid.query(x, y, r + MAX_BUILDING_RADIUS, out);
     const es = this.entities;
     for (let k = 0; k < out.length; k++) {
       const t = es[out[k]];
-      if (t.id === exclude || t.hp <= 0 || !this.isEnemy(team, t.team)) continue;
+      if (t.id === exclude || t.hp <= 0 || (!all && !this.isEnemy(team, t.team))) continue;
       if (t.air ? !air : !ground) continue;
       const d = Math.max(0, dist(x, y, t.x, t.y) - t.d.radius);
       if (d >= r) continue;

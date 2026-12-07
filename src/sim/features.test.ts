@@ -83,7 +83,20 @@ describe('atom raketa', () => {
     expect(silo.queue.length).toBe(DEFS.nuke_silo.stockMax - 1);
   });
 
-  it('bir nechta lazer turret atom raketani urib tushiradi', () => {
+  it("atom portlashi o'zimiznikilarga ham tegadi", () => {
+    const w = sb();
+    const silo = place(w, 0, 'nuke_silo', 15, 15);
+    silo.ammo = 1;
+    const tx = 60, ty = 40;
+    const enemy = place(w, 1, 'turret', tx, ty);
+    const own = w.spawnUnit(0, 'heavy_tank', (tx + 2) * 1000 + 500, ty * 1000 + 500);
+    w.step([{ team: 0, cmd: { type: 'launch', ids: [silo.id], x: enemy.x, y: enemy.y } }]);
+    run(w, 2000, () => w.projectiles.length === 0);
+    expect(enemy.hp).toBeLessThanOrEqual(0);
+    expect(own.hp).toBeLessThanOrEqual(0);
+  });
+
+  it('lazer turretlar atom raketani urib tushira olmaydi', () => {
     const w = sb();
     const silo = place(w, 0, 'nuke_silo', 15, 15);
     silo.ammo = 1;
@@ -92,8 +105,8 @@ describe('atom raketa', () => {
     for (const [dx, dy] of [[2, 0], [-2, 0], [0, 2]]) place(w, 1, 'laser_turret', tx + dx, ty + dy);
     w.step([{ team: 0, cmd: { type: 'launch', ids: [silo.id], x: target.x, y: target.y } }]);
     const ev = run(w, 2000, () => w.projectiles.length === 0);
-    expect(ev.some((e) => e.type === 'intercept' && e.kind === 'nuke')).toBe(true);
-    expect(target.hp).toBe(DEFS.turret.hp);
+    expect(ev.some((e) => e.type === 'intercept' && e.kind === 'nuke')).toBe(false);
+    expect(target.hp).toBeLessThanOrEqual(0);
   });
 });
 
