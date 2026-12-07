@@ -51,6 +51,7 @@ export class Hud {
   private sidebar: HTMLElement;
   private drawerBtn: HTMLButtonElement;
   private modeChip: HTMLElement;
+  private specChip: HTMLElement;
   private modeBtnText: HTMLElement;
   private modeText: HTMLElement;
   private placeBar: HTMLElement;
@@ -130,6 +131,14 @@ export class Hud {
       h('button', { class: 'chip-btn', type: 'button', onclick: () => this.ctrl.cancelMode() }, this.modeBtnText, h('kbd', null, 'Esc')),
     );
 
+    // ---- tomosha rejimi chipi
+    this.specChip = h(
+      'div',
+      { class: 'modechip spec-chip', hidden: true, role: 'status' },
+      h('span', null, 'Tomosha rejimi — faqat ko\'rish'),
+      h('button', { class: 'chip-btn', type: 'button', onclick: handlers.pause }, 'Menyu'),
+    );
+
     // ---- sensor boshqaruvlari
     this.placeBar = h(
       'div',
@@ -145,7 +154,7 @@ export class Hud {
       { class: 'hud', hidden: true },
       topbar,
       this.sidebar,
-      h('div', { class: 'center-top' }, this.modeChip, this.placeBar, this.toasts.root),
+      h('div', { class: 'center-top' }, this.specChip, this.modeChip, this.placeBar, this.toasts.root),
       h(
         'div',
         { class: 'touchbar' },
@@ -212,6 +221,13 @@ export class Hud {
       this.perfPing.textContent = `${Math.round(ping)} ms`;
       this.perfPingBox.dataset.q = ping > 150 ? 'bad' : ping > 60 ? 'warn' : 'ok';
     }
+  }
+
+  /** Tomosha rejimi: chip ko'rinadi, armiya tugmasi yashiriladi. */
+  setSpectating(on: boolean): void {
+    this.specChip.hidden = !on;
+    this.root.classList.toggle('spectating', on);
+    this.dirty = true;
   }
 
   setSpeed(n: number): void {

@@ -1,9 +1,9 @@
 // Umumiy ranglar, jamoa palitrasi va kichik yordamchi funksiyalar (shovqin, rang aralashtirish).
 
-/** Jamoa asosiy ranglari: ko'k, qizil, yashil, sariq, binafsha, to'q sariq. */
-export const TEAM_MAIN = [0x4aa3ff, 0xff5a4a, 0x5fd36a, 0xf2c84b, 0xb07cff, 0xff9436];
+/** Jamoa asosiy ranglari: ko'k, qizil, yashil, sariq, binafsha, to'q sariq, pushti, havorang. */
+export const TEAM_MAIN = [0x4aa3ff, 0xff5a4a, 0x5fd36a, 0xf2c84b, 0xb07cff, 0xff9436, 0xff6fbf, 0x3fd8e8];
 /** To'q variantlar. */
-export const TEAM_DARK = [0x24578a, 0x8a2a22, 0x2d7a36, 0x8a6d1c, 0x56388f, 0x8f4a12];
+export const TEAM_DARK = [0x24578a, 0x8a2a22, 0x2d7a36, 0x8a6d1c, 0x56388f, 0x8f4a12, 0x8c2f63, 0x1c707a];
 
 /** Metall kul rang shkalasi (to'qdan ochga). */
 export const M0 = 0x1f242b;

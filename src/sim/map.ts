@@ -128,23 +128,31 @@ export class GameMap implements MapView {
    * 3-4 o'yinchi: to'rt burchak, ikki o'q bo'yicha simmetriya.
    * 5-6 o'yinchi: to'rt burchak + chap va o'ng tomon o'rtasi (simmetriya o'shanday).
    * water: 0 — oddiy; 1 — markaziy dengiz va har bazaga ko'rfaz (kemalar uchun); 2 — kattaroq dengiz + orollar.
+   * layout (8 o'yinchilik xaritalar, doim to'rt tomonlama simmetriya, kanonik chorakda 2 ta baza A va B):
+   *   0 — standart (yuqoridagicha, 6 tagacha);
+   *   1 — halqa: 8 baza ellips bo'ylab teng oraliqda;
+   *   2 — ikki qirg'oq (4v4): chapda 4, o'ngda 4 baza, o'rtada daryo va kechuvlar;
+   *   3 — to'rt juftlik (2v2v2v2): har burchakda yonma-yon ikki baza.
    */
-  static generate(seed: number, w = 80, h = 60, playerCount = 2, water = 0): GameMap {
-    const pc = Math.max(2, Math.min(6, playerCount | 0));
+  static generate(seed: number, w = 80, h = 60, playerCount = 2, water = 0, layout = 0): GameMap {
+    const lay = Math.max(0, Math.min(3, layout | 0));
+    const pc = Math.max(2, Math.min(lay ? 8 : 6, playerCount | 0));
     const wl = Math.max(0, Math.min(2, water | 0));
     for (let attempt = 0; attempt < 200; attempt++) {
-      const m = GameMap.tryGenerate((seed + attempt * 7919) | 0, w, h, pc, wl);
+      const m = GameMap.tryGenerate((seed + attempt * 7919) | 0, w, h, pc, wl, lay);
       if (m) return m;
     }
     throw new Error('Xarita generatsiya qilinmadi');
   }
 
-  private static tryGenerate(seed: number, w: number, h: number, pc: number, water: number): GameMap | null {
+  private static tryGenerate(seed: number, w: number, h: number, pc: number, water: number, layout: number): GameMap | null {
     const rng = new Rng(seed ^ 0x5bd1e995);
     const m = new GameMap(w, h);
     const T = m.terrain;
-    const four = pc > 2;
-    const six = pc > 4;
+    /** 8 o'yinchilik maxsus joylashuv: kanonik chorakda ikkinchi baza (sB) ham bor. */
+    const big8 = layout > 0;
+    const four = pc > 2 || big8;
+    const six = !big8 && pc > 4;
 
     // simmetriya almashtirishlari (0 -> k o'yinchi joyi)
     const xf: Xform[] = four
@@ -156,11 +164,35 @@ export class GameMap implements MapView {
         ]
       : [(x, y) => [x, y], (x, y) => [w - 1 - x, h - 1 - y]];
 
-    const s0: Pt = { tx: 7, ty: h - 8 };
+    // Kanonik bazalar chap-pastki chorakda (xf ularni qolgan choraklarga ko'chiradi)
+    let s0: Pt = { tx: 7, ty: h - 8 };
+    let sB: Pt = s0;
+    if (layout === 1) {
+      // halqa: ellips bo'ylab 22.5° va 67.5° (cos/sin — butun sonli konstantalar, determinizm uchun)
+      const cx = (w - 1) / 2;
+      const cy = (h - 1) / 2;
+      const rx = cx - 9;
+      const ry = cy - 9;
+      s0 = { tx: Math.round(cx - (rx * 924) / 1000), ty: Math.round(cy + (ry * 383) / 1000) };
+      sB = { tx: Math.round(cx - (rx * 383) / 1000), ty: Math.round(cy + (ry * 924) / 1000) };
+    } else if (layout === 2) {
+      // ikki qirg'oq: har tomonda 4 baza, balandlik bo'yicha teng qadam, ichkaridagilari biroz siljigan
+      const step = Math.round((h - 15) / 3);
+      s0 = { tx: 7, ty: h - 8 };
+      sB = { tx: 13, ty: h - 8 - step };
+    } else if (layout === 3) {
+      // to'rt juftlik: burchak atrofida yonma-yon ikki baza
+      s0 = { tx: 8, ty: h - 22 };
+      sB = { tx: 22, ty: h - 9 };
+    }
     const allStarts: Pt[] = xf.map((f) => {
       const [tx, ty] = f(s0.tx, s0.ty);
       return { tx, ty };
     });
+    if (big8) for (const f of xf) {
+      const [tx, ty] = f(sB.tx, sB.ty);
+      allStarts.push({ tx, ty });
+    }
     // 5-6 o'yinchi: chap va o'ng tomon o'rtasi (x bo'yicha ko'zgu)
     const sMid: Pt = { tx: 7, ty: (h >> 1) - 1 };
     const xfMid: Xform[] = [(x, y) => [x, y], (x, y) => [w - 1 - x, y]];
@@ -243,6 +275,17 @@ export class GameMap implements MapView {
       }
     }
 
+    // 3b) ikki qirg'oq: o'rtada vertikal daryo (chap yarmi chiziladi, simmetriya o'ngga ko'chiradi), uch kechuv
+    if (layout === 2 && water === 0) {
+      const hw = w >> 1;
+      let off = 0;
+      for (let y = 0; y <= h >> 1; y++) {
+        if (y % 5 === 0) off = Math.max(-1, Math.min(0, off + rng.range(-1, 1)));
+        for (let x = hw - 2 + off; x < hw; x++) T[y * w + x] = Terrain.Water;
+      }
+      crossings.push({ tx: hw - 2, ty: h >> 2 }, { tx: hw - 2, ty: (h >> 1) - 1 });
+    }
+
     // 4) suv qirg'og'ida qum
     for (let y = 0; y < h; y++)
       for (let x = 0; x < w; x++) {
@@ -295,6 +338,7 @@ export class GameMap implements MapView {
       // faqat kanonik qismdagi (yuqori-chap chorak / yuqori yarim) baza tomon — qolgani simmetriya bilan ko'chadi
       bay(four ? s0.tx : w - 1 - s0.tx, h - 1 - s0.ty);
       if (six) bay(sMid.tx, sMid.ty);
+      if (big8) bay(sB.tx, h - 1 - sB.ty);
       // orollar (katta dengizda)
       if (water === 2) {
         const isl = 1 + rng.int(2);
@@ -397,9 +441,20 @@ export class GameMap implements MapView {
       }
       if (mid < 3) return null;
     }
+    if (big8) {
+      let nb = 0;
+      for (let k = 0; k < 400 && nb < 3; k++) {
+        const dx = rng.range(-9, 9);
+        const dy = rng.range(-9, 9);
+        const d2 = dx * dx + dy * dy;
+        if (d2 < 36 || d2 > 81) continue;
+        if (tryAddGroup(sB.tx + dx, sB.ty + dy)) nb++;
+      }
+      if (nb < 3) return null;
+    }
 
     // markazga yaqin talashuvli nuqtalar (jami 4..8)
-    const want = four ? rng.range(1, 2) : rng.range(2, 4);
+    const want = big8 ? rng.range(2, 3) : four ? rng.range(1, 2) : rng.range(2, 4);
     const minSide = Math.min(w, h);
     let contested = 0;
     for (let k = 0; k < 600 && contested < want; k++) {

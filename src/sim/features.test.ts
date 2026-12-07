@@ -212,7 +212,7 @@ describe('xaritalar', () => {
     const { GameMap } = await import('./map');
     for (const p of MAPS) {
       for (let n = 2; n <= p.maxPlayers; n++) {
-        const m = GameMap.generate(p.seed, p.w, p.h, n, p.water);
+        const m = GameMap.generate(p.seed, p.w, p.h, n, p.water, p.layout);
         expect(m.starts.length).toBe(n);
       }
     }

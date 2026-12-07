@@ -196,8 +196,8 @@ export class World implements WorldView {
     this.rng = new Rng(this.seed ^ 0x9e3779b9);
     let maxTeam = 0;
     for (const p of setup.players) maxTeam = Math.max(maxTeam, p.team);
-    const pc = clamp(Math.max(setup.players.length, maxTeam + 1), 2, 6);
-    this.map = GameMap.generate(this.seed, setup.mapW ?? 80, setup.mapH ?? 60, pc, setup.mapWater ?? 0);
+    const pc = clamp(Math.max(setup.players.length, maxTeam + 1), 2, 8);
+    this.map = GameMap.generate(this.seed, setup.mapW ?? 80, setup.mapH ?? 60, pc, setup.mapWater ?? 0, setup.mapLayout ?? 0);
     this.tgrid = new SpatialGrid(this.map.w * TILE, this.map.h * TILE, 4000);
     this.sgrid = new SpatialGrid(this.map.w * TILE, this.map.h * TILE, 2000);
     this.tileCount = new Uint16Array(this.map.w * this.map.h);

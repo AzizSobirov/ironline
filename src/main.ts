@@ -51,6 +51,8 @@ async function main(): Promise<void> {
   let setup: GameSetup | null = null;
   let options: GameOptions = { fog: true };
   let state: State = 'menu';
+  /** Mag'lub bo'lgach o'yinda qolgan — faqat tomosha. */
+  let spectating = false;
   let queue: TeamCommand[] = [];
   const cmdLog = new Map<number, TeamCommand[]>(); // tik -> shu tikda qo'llangan buyruqlar
   let acc = 0;
@@ -89,10 +91,13 @@ async function main(): Promise<void> {
     renderer,
     selection,
     inspectId: 0,
+    get spectator() {
+      return spectating;
+    },
     settings,
     submit(cmd: Command) {
       // Tarmoqda: lockstep buferiga (server tik raqami bilan hammaga qaytaradi)
-      if (state !== 'playing') return;
+      if (state !== 'playing' || spectating) return;
       if (lock) lock.submit(cmd);
       else queue.push({ team: LOCAL_TEAM, cmd });
     },
@@ -136,6 +141,7 @@ async function main(): Promise<void> {
         );
       },
       resume: () => resume(),
+      spectate: () => spectate(),
       restart: () => {
         if (net) toMenu();
         else if (setup) newGame(setup, options);
@@ -275,6 +281,7 @@ async function main(): Promise<void> {
     sbSteps = 0;
     if (s.sandbox) sbSpeed = 1;
     if (!lock) setLocalTeam(0);
+    setSpectating(false);
     world = World.create(structuredClone(s));
     chatter = new AiChatter(s.seed);
     chat.clear();
@@ -337,20 +344,66 @@ async function main(): Promise<void> {
     sandbox.show(false);
     world = null;
     setup = null;
+    setSpectating(false);
     selection.clear();
     screens.show('menu');
     startDemo();
   }
 
+  /** Mahalliy o'yinchining tirik ittifoqchisi bormi (jamoalar rejimi). */
+  function hasLivingAlly(w: World): boolean {
+    return w.players.some((p) => p.alive && p.team !== LOCAL_TEAM && !w.isEnemy(LOCAL_TEAM, p.team));
+  }
+
+  /** G'alaba/mag'lubiyatni tekshiradi; tomosha rejimida faqat o'yin butunlay tugaganda. true = endGame chaqirildi. */
+  function checkEnd(w: World): boolean {
+    if (state === 'ended' || state === 'menu') return false;
+    const me = w.players[LOCAL_TEAM];
+    const over = w.winner >= 0;
+    if (!over && (spectating || !me || me.alive)) return false;
+    endGame((over && !w.isEnemy(LOCAL_TEAM, w.winner)) || (!over && !!me?.alive));
+    return true;
+  }
+
   function endGame(victory: boolean): void {
+    const w = world!;
+    const over = w.winner >= 0;
+    // O'yin davom etsa va ittifoqchilar tirik bo'lsa — tuman jamoa ko'rish maydoni bilan qoladi
+    const teamVision = !over && hasLivingAlly(w);
     state = 'ended';
-    renderer.revealFog();
+    if (!teamVision) renderer.revealFog();
     if (victory) audio.victory();
     else audio.defeat();
     input.enabled = false;
     input.reset();
     ctrl.cancelMode();
-    screens.show('end', { victory, seconds: world!.tick / (1000 / TICK_MS), stats });
+    screens.show('end', { victory, seconds: w.tick / (1000 / TICK_MS), stats, canSpectate: !over && !isSandbox(), teamVision });
+  }
+
+  function setSpectating(on: boolean): void {
+    spectating = on;
+    hud.setSpectating(on);
+  }
+
+  /** Mag'lub bo'lgach o'yinda qolish: faqat tomosha (buyruqlar yuborilmaydi). */
+  function spectate(): void {
+    const w = world;
+    if (state !== 'ended' || !w || w.winner >= 0) return;
+    setSpectating(true);
+    selection.clear();
+    ctx.inspectId = 0;
+    ctrl.cancelMode();
+    hud.markDirty();
+    screens.hide();
+    audio.setPaused(false);
+    state = 'playing';
+    input.enabled = true;
+    hud.toasts.show(
+      hasLivingAlly(w) ? "Tomosha rejimi: jamoangiz ko'rgan joylar ochiq" : 'Tomosha rejimi: butun xarita ochiq',
+      'info',
+      'spectate',
+      3000,
+    );
   }
 
   // ------------------------------------------------------------------ tarmoq
@@ -546,10 +599,9 @@ async function main(): Promise<void> {
       catchingUp = false;
       acc = 0;
       renderer.setWorld(w);
-      const me = w.players[LOCAL_TEAM];
       hud.toasts.show(`O'yinga qaytdingiz (${Math.round(performance.now() - t0)} ms)`, 'ok', 'rejoin', 3000);
       sys("O'yinga qaytdingiz");
-      if ((me && !me.alive) || w.winner >= 0) endGame((w.winner >= 0 && !w.isEnemy(LOCAL_TEAM, w.winner)) || (w.winner < 0 && !!me?.alive));
+      checkEnd(w);
     };
     chunk();
   }
@@ -715,10 +767,7 @@ async function main(): Promise<void> {
         acc = Math.max(0, acc - TICK_MS);
         steps++;
         step(w);
-        const me = w.players[LOCAL_TEAM];
-        if (state !== 'ended' && ((me && !me.alive) || w.winner >= 0)) {
-          endGame((w.winner >= 0 && !w.isEnemy(LOCAL_TEAM, w.winner)) || (w.winner < 0 && !!me?.alive));
-        }
+        checkEnd(w);
       }
       // Navbat kelmagan bo'lsa (tarmoq kechikishi) — kutamiz, interpolyatsiya oshib ketmasin
       if (lock && !lock.canStep(w.tick)) acc = Math.min(acc, TICK_MS);
@@ -755,16 +804,14 @@ async function main(): Promise<void> {
         acc -= TICK_MS;
         steps++;
         step(w);
-        const me = w.players[LOCAL_TEAM];
-        if ((me && !me.alive) || w.winner >= 0) {
-          endGame((w.winner >= 0 && !w.isEnemy(LOCAL_TEAM, w.winner)) || (w.winner < 0 && !!me?.alive));
-          break;
-        }
+        if (checkEnd(w)) break;
       }
       // Juda orqada qolsak (fon tab, sekin qurilma) — quvib yetishni to'xtatamiz
       if (acc > TICK_MS * MAX_STEPS_PER_FRAME) acc = 0;
     }
 
+    // Tomosha: jamoadoshlar ham yutqazsa — butun xarita ochiladi
+    if (spectating && !hasLivingAlly(w)) renderer.revealFog();
     ctrl.frame();
     sandbox.update();
     chat.frame(dt);
@@ -779,8 +826,7 @@ async function main(): Promise<void> {
     if (!document.hidden || !lock || !w || state === 'menu' || catchingUp) return;
     for (let i = 0; i < 40 && lock && lock.canStep(w.tick); i++) {
       step(w);
-      const me = w.players[LOCAL_TEAM];
-      if (state !== 'ended' && ((me && !me.alive) || w.winner >= 0)) endGame((w.winner >= 0 && !w.isEnemy(LOCAL_TEAM, w.winner)) || (w.winner < 0 && !!me?.alive));
+      checkEnd(w);
     }
   });
   const syncBgClock = (): void => {
@@ -820,6 +866,7 @@ async function main(): Promise<void> {
           mapW: s?.mapW,
           mapH: s?.mapH,
           mapWater: s?.mapWater,
+          mapLayout: s?.mapLayout,
         },
         { fog: s?.fog ?? true },
       ),

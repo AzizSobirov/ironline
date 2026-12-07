@@ -1,5 +1,5 @@
 // Menyu ekranlari: bosh menyu, o'yin sozlash, sozlamalar, qo'llanma, pauza, yakun.
-import { MAPS, drawPreview, fitMapIndex } from './maps';
+import { defaultAlly, MAPS, drawPreview, fitMapIndex } from './maps';
 import type { AiLevel, GameSetup } from '../sim/types';
 import { getDef } from '../sim/defs';
 import { fmtNum, fmtTime, h } from './dom';
@@ -27,6 +27,8 @@ export interface ScreenHandlers {
   sandbox(): void;
   resume(): void;
   restart(): void;
+  /** Mag'lub bo'lgach o'yinda qolish — faqat tomosha (o'yin boshqalar uchun davom etayotgan bo'lsa). */
+  spectate(): void;
   toMenu(): void;
   verify(): { ok: boolean; ticks: number; ms: number };
   settingsChanged(): void;
@@ -50,6 +52,10 @@ export interface EndInfo {
   victory: boolean;
   seconds: number;
   stats: Stats;
+  /** O'yin hali tugamagan (boshqalar davom etmoqda) — "O'yinda qolish" tugmasi ko'rsatiladi. */
+  canSpectate?: boolean;
+  /** Tomosha rejimida qolgan ittifoqchilar bor (tuman faqat jamoa ko'rish maydoni bilan qoladi). */
+  teamVision?: boolean;
 }
 
 export const LEVELS: { id: AiLevel; label: string }[] = [
@@ -63,6 +69,7 @@ export const ALLIES = [
   { id: 0, label: 'A' },
   { id: 1, label: 'B' },
   { id: 2, label: 'C' },
+  { id: 3, label: 'D' },
 ];
 
 
@@ -214,8 +221,8 @@ export class Screens {
     /** Jamoalar rejimi: o'yinchilar ittifoqlarga bo'linadi (aks holda har kim o'zi uchun). */
     teams: false,
     /** Ittifoq (0 — siz, 1.. — raqiblar). Standart: chap tomon (A) va o'ng tomon (B) — boshlang'ich joylarga mos. */
-    allies: [0, 1, 0, 1, 0, 1],
-    levels: ['normal', 'normal', 'normal', 'normal', 'normal'] as AiLevel[], credits: 2000, mapId: MAPS[0].id, fog: true };
+    allies: [0, 1, 0, 1, 0, 1, 0, 1],
+    levels: ['normal', 'normal', 'normal', 'normal', 'normal', 'normal', 'normal'] as AiLevel[], credits: 2000, mapId: MAPS[0].id, fog: true };
   private verifyLine: HTMLElement | null = null;
   private lobbyView: LobbyView = { status: 'idle', myId: -1, rooms: [], lobby: null };
   private lobbyUi: LobbyUi | null = null;
@@ -482,7 +489,13 @@ export class Screens {
     const picker = mapPicker(
       Math.max(0, MAPS.findIndex((m) => m.id === s.mapId)),
       s.opponents + 1,
-      (i) => (s.mapId = MAPS[i].id),
+      (i) => {
+        if (s.mapId === MAPS[i].id) return;
+        s.mapId = MAPS[i].id;
+        // Jamoalar xaritaga qarab qayta taqsimlanadi (To'rt juftlik — 2v2v2v2, qolganlari — chap/o'ng)
+        s.allies = s.allies.map((_, t) => defaultAlly(MAPS[i], t));
+        if (s.teams) renderOpps();
+      },
     );
 
     const start = (): void => {
@@ -491,7 +504,7 @@ export class Screens {
       if (s.teams) players[0].ally = s.allies[0];
       for (let i = 0; i < s.opponents; i++) players.push({ team: i + 1, ai: s.levels[i], ...(s.teams ? { ally: s.allies[i + 1] } : {}) });
       const m = MAPS.find((x) => x.id === s.mapId) ?? MAPS[0];
-      this.handlers.start({ seed: m.seed, players, startCredits: s.credits, mapW: m.w, mapH: m.h, mapWater: m.water }, { fog: s.fog });
+      this.handlers.start({ seed: m.seed, players, startCredits: s.credits, mapW: m.w, mapH: m.h, mapWater: m.water, ...(m.layout ? { mapLayout: m.layout } : {}) }, { fog: s.fog });
     };
     startBtn.addEventListener('click', start);
 
@@ -509,7 +522,7 @@ export class Screens {
             'Raqiblar soni',
             segmented(
               'Raqiblar soni',
-              [1, 2, 3, 4, 5].map((n) => ({ id: n, label: String(n) })),
+              [1, 2, 3, 4, 5, 6, 7].map((n) => ({ id: n, label: String(n) })),
               s.opponents,
               (v) => {
                 s.opponents = v;
@@ -703,8 +716,9 @@ export class Screens {
       ['Atomga qarshi mudofaa', `Tutuvchi raketalar ishlab chiqaradi (zaxira ${getDef('anti_nuke').stockMax}). ${getDef('anti_nuke').weapon!.range / 1000} katak radiusga tushadigan atomni avtomatik urib tushiradi: bitta raketa — bitta atom`],
       ['Binolarga ×', "Artilleriya, bombardimonchi va olovli tank binolarga ko'proq, vertolyotlar kamroq zarar beradi"],
       ['Kema zavodi', "Dengizli xaritalarda (Ko'rfaz, Arxipelag): quruvchi qirg'oq yonidagi suvga quradi. T1 — patrul kateri, fregat; T2 — esminets; T3 (Tajriba markazi bilan) — raketa kreyseri, linkor"],
-      ['Jamoalar', "Yangi o'yin yoki lobbida \"Jamoalar\" rejimi: har o'yinchiga A/B/C jamoa. Ittifoqdoshlar bir-biriga hujum qilmaydi, ko'rishni bo'lishadi, bir-birining birliklarini tanlab buyruq bera oladi, lekin yo'q qila olmaydi. Oxirgi tirik qolgan jamoa yutadi"],
-      ["6 o'yinchi", "Katta front, Katta materik va Arxipelag xaritalarida 6 tagacha o'yinchi (AI yoki tarmoqda odam)"],
+      ['Jamoalar', "Yangi o'yin yoki lobbida \"Jamoalar\" rejimi: har o'yinchiga A/B/C/D jamoa. Ittifoqdoshlar bir-biriga hujum qilmaydi, ko'rishni bo'lishadi, bir-birining birliklarini tanlab buyruq bera oladi, lekin yo'q qila olmaydi. Oxirgi tirik qolgan jamoa yutadi"],
+      ["8 o'yinchi", "Halqa (har kim o'zi uchun), Ikki qirg'oq (4 ga 4) va To'rt juftlik (2v2v2v2, dengizli) xaritalarida 8 tagacha o'yinchi (AI yoki tarmoqda odam). Katta front, Katta materik va Arxipelag — 6 tagacha"],
+      ["Tomosha rejimi", "Mag'lub bo'lsangiz, \"O'yinda qolish\" tugmasi bilan o'yinni oxirigacha tomosha qilasiz: buyruq berib bo'lmaydi; jamoangiz tirik bo'lsa faqat uning ko'rish maydoni ochiq, aks holda butun xarita"],
     ];
     const table = (title: string, data: [string, string][]): HTMLElement =>
       h(
@@ -777,12 +791,23 @@ export class Screens {
       { class: `panel-screen panel-narrow end ${info.victory ? 'end-win' : 'end-loss'}` },
       h('h2', { class: 'end-title' }, info.victory ? "G'alaba" : "Mag'lubiyat"),
       h('p', { class: 'end-sub' }, info.victory ? 'Barcha raqiblar yo\'q qilindi.' : 'Quruvchi ham, quruvchi chiqaradigan bino ham qolmadi.'),
+      info.canSpectate
+        ? h(
+            'p',
+            { class: 'end-sub end-spec-hint' },
+            info.teamVision
+              ? "O'yin davom etmoqda. Qolsangiz, faqat tomosha qilasiz: jamoangiz ko'rgan joylar ochiq, qolgani tumanda."
+              : "O'yin davom etmoqda. Qolsangiz, faqat tomosha qilasiz: butun xarita ochiq.",
+          )
+        : null,
       h('dl', { class: 'stats' }, ...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', { class: 'mono' }, v)])),
       h(
         'div',
         { class: 'screen-actions' },
         h('button', { class: 'btn', type: 'button', onclick: () => this.handlers.toMenu() }, 'Bosh menyu'),
-        h('button', { class: 'btn btn-primary', type: 'button', 'data-autofocus': true, onclick: () => this.handlers.restart() }, "Qayta o'ynash"),
+        info.canSpectate
+          ? h('button', { class: 'btn btn-primary', type: 'button', 'data-autofocus': true, onclick: () => this.handlers.spectate() }, "O'yinda qolish (tomosha)")
+          : h('button', { class: 'btn btn-primary', type: 'button', 'data-autofocus': true, onclick: () => this.handlers.restart() }, "Qayta o'ynash"),
       ),
     );
   }

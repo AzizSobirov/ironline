@@ -74,6 +74,7 @@ export class Controller {
 
   /** Boshqarsa bo'ladimi: o'ziniki yoki ittifoqdoshniki. */
   private controllable(e: Entity): boolean {
+    if (this.ctx.spectator) return false;
     return e.team === LOCAL_TEAM || !this.world.isEnemy(LOCAL_TEAM, e.team);
   }
 
@@ -120,6 +121,17 @@ export class Controller {
 
   private setSelection(ids: Iterable<number>, additive = false): void {
     const sel = this.ctx.selection;
+    if (this.ctx.spectator) {
+      // Tomosha: hech narsa tanlanmaydi — birinchi ob'ekt faqat ko'rish uchun ochiladi
+      sel.clear();
+      this.ctx.inspectId = 0;
+      for (const id of ids) {
+        this.ctx.inspectId = id;
+        break;
+      }
+      this.ctx.selectionChanged();
+      return;
+    }
     if (!additive) sel.clear();
     for (const id of ids) sel.add(id);
     this.ctx.inspectId = 0;
@@ -761,6 +773,10 @@ export class Controller {
     // Birliklar tanlangan bo'lsa, o'z birligini faqat aniq ustidan bosilganda tanlaymiz —
     // aks holda yonidagi joyni bosish (yurish buyrug'i) qo'shni birlikni tanlab qo'yardi.
     const own = this.pick(sx, sy, touch, LOCAL_TEAM, this.selUnits().length > 0);
+    if (own && this.ctx.spectator) {
+      this.setSelection([own.id]);
+      return;
+    }
     if (own) {
       // Qurilayotgan/shikastlangan o'z binosi yoki (faqat quruvchilar tanlangan bo'lsa) shikastlangan
       // birligini bosish — quruvchilar ta'mirlaydi

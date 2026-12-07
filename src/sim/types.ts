@@ -48,13 +48,15 @@ export interface PlayerSetup {
 
 export interface GameSetup {
   seed: number;
-  players: PlayerSetup[]; // 2..6
+  players: PlayerSetup[]; // 2..8
   startCredits: number; // masalan 2000
   /** Xarita o'lchami tile'larda. Standart 80x60. */
   mapW?: number;
   mapH?: number;
   /** Xarita suvi (0 — oddiy, 1 — dengiz, 2 — katta dengiz). */
   mapWater?: number;
+  /** Bazalar joylashuvi (sim/map.ts GameMap.generate layout): 0 — standart, 1..3 — 8 o'yinchilik xaritalar. */
+  mapLayout?: number;
   /** Sinov maydoni (faqat lokal): shtabsiz jamoa mag'lub bo'lmaydi, g'alaba tekshirilmaydi. */
   sandbox?: boolean;
 }

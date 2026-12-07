@@ -11,7 +11,7 @@ export function setLocalTeam(team: number): void {
 }
 
 /** Jamoa ranglari (minimap, belgilar) — render/palette.ts TEAM_MAIN bilan bir xil tartib. */
-export const TEAM_CSS = ['#4aa3ff', '#ff5a4a', '#5fd36a', '#f2c84b', '#b07cff', '#ff9436'];
+export const TEAM_CSS = ['#4aa3ff', '#ff5a4a', '#5fd36a', '#f2c84b', '#b07cff', '#ff9436', '#ff6fbf', '#3fd8e8'];
 
 /** Sim tik davomiyligi (ms) — sim/world dagi TICK_MS bilan bir xil (20 tik/s). */
 export const TICKS_PER_SEC = 20;
@@ -25,6 +25,8 @@ export interface GameCtx {
   readonly selection: Set<number>;
   /** Faqat ko'rish uchun tanlangan begona ob'ekt (0 = yo'q). */
   inspectId: number;
+  /** Tomosha rejimi (mag'lub bo'lgach o'yinda qolish): hech narsani boshqarib bo'lmaydi, faqat ko'rish. */
+  readonly spectator: boolean;
   readonly settings: Settings;
   submit(cmd: Command): void;
   /** Interpolyatsiya koeffitsienti (0..1). */

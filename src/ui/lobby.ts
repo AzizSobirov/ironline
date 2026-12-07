@@ -1,6 +1,6 @@
 // LAN lobbi ekrani: serverga ulanish formasi -> xonalar ro'yxati -> xona ichida o'yin sozlamalari (xost) yoki kutish (mehmon).
 // Forma inputlari bir marta yaratiladi — updateLobby har kelganda faqat ro'yxat / xona qismi qayta chiziladi.
-import { MAPS } from './maps';
+import { defaultAlly, MAPS } from './maps';
 import type { AiLevel } from '../sim/types';
 import { fmtNum, h } from './dom';
 import { ALLIES, CREDITS, LEVELS, field, mapPicker, segmented, type ScreenHandlers } from './screens';
@@ -233,8 +233,12 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
     const focusIdx = active && room.contains(active) ? focusables().indexOf(active) : -1;
 
     // Jamoalar rejimi: har qator yonida ittifoq (xost — tanlaydi, boshqalar — ko'radi)
-    const humanAlly = (team: number): number => cfg.allies?.[team] ?? team % 2;
-    const aiAlly = (i: number): number => cfg.aiAllies?.[i] ?? (humans + i) % 2;
+    // AI jamoalari net/setup.ts dagidek: odamlar egallamagan navbatdagi raqamlar
+    const usedTeams = new Set(lob.players.map((p) => p.team));
+    const aiTeams: number[] = [];
+    for (let t = 0; aiTeams.length < cfg.ai.length && t < 64; t++) if (!usedTeams.has(t)) aiTeams.push(t);
+    const humanAlly = (team: number): number => cfg.allies?.[team] ?? defaultAlly(map, team);
+    const aiAlly = (i: number): number => cfg.aiAllies?.[i] ?? defaultAlly(map, aiTeams[i] ?? humans + i);
     const allyCtl = (value: number, who: string, set: (v: number) => void): HTMLElement | null => {
       if (!cfg.teams) return null;
       if (!isHost) return h('span', { class: 'lobby-badge mono' }, `Jamoa ${ALLIES[value]?.label ?? '?'}`);
@@ -317,7 +321,8 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
 
     if (isHost) {
       const picker = mapPicker(cfg.mapIndex, Math.max(1, total), (idx) => {
-        if (idx !== cfg.mapIndex) sendConfig({ ...cfg, mapIndex: idx });
+        // xarita almashsa jamoalar shu xaritaning standart taqsimotiga qaytadi
+        if (idx !== cfg.mapIndex) sendConfig({ ...cfg, mapIndex: idx, allies: undefined, aiAllies: undefined });
       });
       parts.push(
         h(

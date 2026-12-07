@@ -14,6 +14,8 @@ export interface MapPreset {
   water: number;
   /** Shu xaritada eng ko'pi bilan nechta o'yinchi. */
   maxPlayers: number;
+  /** Bazalar joylashuvi (GameMap.generate layout): yo'q/0 — standart, 1 — halqa, 2 — ikki qirg'oq, 3 — to'rt juftlik. */
+  layout?: number;
 }
 
 export const MAPS: MapPreset[] = [
@@ -26,7 +28,19 @@ export const MAPS: MapPreset[] = [
   { id: 'front', name: 'Katta front', desc: "Katta xarita, uzoq o'yin va ko'p resurs. 6 o'yinchigacha.", seed: 97984, w: 112, h: 80, water: 0, maxPlayers: 6 },
   { id: 'continent', name: 'Katta materik', desc: "Juda katta quruqlik: 6 o'yinchigacha, uzoq o'yin.", seed: 40961, w: 128, h: 96, water: 0, maxPlayers: 6 },
   { id: 'archipelago', name: 'Arxipelag', desc: "Ulkan dengiz va orollar: flot hal qiladi. 6 o'yinchigacha.", seed: 58111, w: 144, h: 104, water: 2, maxPlayers: 6 },
+  // 8 o'yinchilik xaritalar: bazalar teng oraliqda, simmetrik
+  { id: 'ring', name: 'Halqa', desc: "8 baza aylana bo'ylab teng oraliqda, markazda talashuvli resurslar. Har kim o'zi uchun.", seed: 18043, w: 128, h: 112, water: 0, maxPlayers: 8, layout: 1 },
+  { id: 'shores', name: "Ikki qirg'oq", desc: "4 ga 4: chapda to'rt, o'ngda to'rt baza, o'rtada daryo va uchta kechuv.", seed: 66421, w: 144, h: 100, water: 0, maxPlayers: 8, layout: 2 },
+  { id: 'pairs', name: "To'rt juftlik", desc: "2v2v2v2: har burchakda yonma-yon ikki baza, markazda dengiz va ko'rfazlar.", seed: 90217, w: 136, h: 112, water: 1, maxPlayers: 8, layout: 3 },
 ];
+
+/**
+ * Jamoalar rejimida standart ittifoq (0..3 = A..D): "To'rt juftlik" xaritasida (layout 3) har burchakdagi
+ * ikki baza bir jamoa (t va t+4 — 2v2v2v2), qolgan xaritalarda chap va o'ng tomon (t % 2).
+ */
+export function defaultAlly(p: MapPreset | undefined, team: number): number {
+  return p?.layout === 3 ? team % 4 : team % 2;
+}
 
 /** Shu o'yinchilar soniga mos keladigan birinchi xarita indeksi (cur mos bo'lsa — o'zi). */
 export function fitMapIndex(cur: number, players: number): number {
@@ -49,7 +63,7 @@ export function presetMap(p: MapPreset, players: number): GameMap {
   const key = `${p.id}|${players}`;
   let m = cache.get(key);
   if (!m) {
-    m = GameMap.generate(p.seed, p.w, p.h, players, p.water);
+    m = GameMap.generate(p.seed, p.w, p.h, players, p.water, p.layout ?? 0);
     cache.set(key, m);
   }
   return m;

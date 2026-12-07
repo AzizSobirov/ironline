@@ -78,13 +78,31 @@ describe('buildNetSetup', () => {
     const cfg = { ...defaultLobbyConfig(), mapIndex: 99, ai: ['easy', 'easy', 'easy', 'easy', 'easy'] as Array<'easy'> };
     const { setup } = buildNetSetup(cfg, humans(3));
     expect(setup.players.length).toBe(MAX_PLAYERS);
-    expect(setup.players.map((p) => p.team)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(setup.players.map((p) => p.team)).toEqual(Array.from({ length: MAX_PLAYERS }, (_, i) => i));
     // 4 o'yinchilik xarita: AI'lar sig'imdan oshmaydi
     const small = buildNetSetup({ ...cfg, mapIndex: 0 }, humans(3)).setup;
     expect(small.players.length).toBe(MAPS[0].maxPlayers);
     expect(setup.seed).toBe(MAPS[MAPS.length - 1].seed);
     const neg = buildNetSetup({ ...defaultLobbyConfig(), mapIndex: -3 }, humans(2)).setup;
     expect(neg.seed).toBe(MAPS[0].seed);
+  });
+
+  it("jamoalar rejimi: To'rt juftlik xaritasida standart 2v2v2v2, boshqasida chap/o'ng", () => {
+    const pairs = MAPS.findIndex((m) => m.layout === 3);
+    const ai = Array.from({ length: 6 }, () => 'easy' as const);
+    const cfg = { ...defaultLobbyConfig(), mapIndex: pairs, teams: true, ai };
+    const { setup } = buildNetSetup(cfg, humans(2));
+    expect(setup.mapLayout).toBe(3);
+    expect(setup.players.map((p) => p.ally)).toEqual([0, 1, 2, 3, 0, 1, 2, 3]);
+    // har burchakdagi ikki baza (t va t+4) bir jamoada
+    const w = World.create(setup);
+    for (let t = 0; t < 4; t++) expect(w.isEnemy(t, t + 4)).toBe(false);
+    const ring = MAPS.findIndex((m) => m.layout === 1);
+    const r = buildNetSetup({ ...cfg, mapIndex: ring }, humans(2)).setup;
+    expect(r.players.map((p) => p.ally)).toEqual([0, 1, 0, 1, 0, 1, 0, 1]);
+    // xost qo'lda tanlagani ustun
+    const manual = buildNetSetup({ ...cfg, allies: [3, 3] }, humans(2)).setup;
+    expect(manual.players.slice(0, 2).map((p) => p.ally)).toEqual([3, 3]);
   });
 
   it('defaultLobbyConfig', () => {

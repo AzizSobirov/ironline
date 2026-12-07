@@ -35,7 +35,7 @@ export interface RoomInfo {
 export interface LobbyPlayer {
   id: number; // server bergan ulanish id
   name: string;
-  team: number; // 0..3
+  team: number; // 0..MAX_PLAYERS-1
 }
 
 /** Xost tanlagan sozlamalar. Odamlar 0..n-1 jamoalarni oladi, AI'lar keyingi jamoalarni. */
@@ -46,9 +46,9 @@ export interface LobbyConfig {
   ai: Array<'easy' | 'normal' | 'hard'>; // qo'shimcha AI raqiblar (odamlar + ai <= MAX_PLAYERS va xarita sig'imi)
   /** Jamoalar rejimi (aks holda har kim o'zi uchun). */
   teams?: boolean;
-  /** Odamlar ittifoqi, indeks = lobby jamoasi (team). Berilmasa team % 2. */
+  /** Odamlar ittifoqi, indeks = lobby jamoasi (team). Berilmasa xaritaning standart taqsimoti (ui/maps.ts defaultAlly). */
   allies?: number[];
-  /** AI ittifoqi, indeks = ai massividagi o'rni. Berilmasa uning jamoasi % 2. */
+  /** AI ittifoqi, indeks = ai massividagi o'rni. Berilmasa xaritaning standart taqsimoti (uning jamoasi bo'yicha). */
   aiAllies?: number[];
 }
 
@@ -93,7 +93,7 @@ export type ServerMsg =
 /** Chat matni maksimal uzunligi (server kesadi). */
 export const CHAT_MAX = 160;
 
-export const MAX_PLAYERS = 6;
+export const MAX_PLAYERS = 8;
 export const MAX_ROOMS = 16;
 export const ROOM_NAME_MAX = 32;
 
