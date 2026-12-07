@@ -19,6 +19,8 @@ export type ScreenName = 'menu' | 'setup' | 'settings' | 'help' | 'pause' | 'end
 export interface GameOptions {
   /** Urush tumani. */
   fog: boolean;
+  /** Tuman rejimi: true — borilgan joy ochiq qoladi, false/yo'q — klassik. */
+  fogKeep?: boolean;
 }
 
 export interface ScreenHandlers {
@@ -222,7 +224,7 @@ export class Screens {
     teams: false,
     /** Ittifoq (0 — siz, 1.. — raqiblar). Standart: chap tomon (A) va o'ng tomon (B) — boshlang'ich joylarga mos. */
     allies: [0, 1, 0, 1, 0, 1, 0, 1],
-    levels: ['normal', 'normal', 'normal', 'normal', 'normal', 'normal', 'normal'] as AiLevel[], credits: 2000, mapId: MAPS[0].id, fog: true };
+    levels: ['normal', 'normal', 'normal', 'normal', 'normal', 'normal', 'normal'] as AiLevel[], credits: 2000, mapId: MAPS[0].id, fog: true, fogKeep: false };
   private verifyLine: HTMLElement | null = null;
   private lobbyView: LobbyView = { status: 'idle', myId: -1, rooms: [], lobby: null };
   private lobbyUi: LobbyUi | null = null;
@@ -504,7 +506,7 @@ export class Screens {
       if (s.teams) players[0].ally = s.allies[0];
       for (let i = 0; i < s.opponents; i++) players.push({ team: i + 1, ai: s.levels[i], ...(s.teams ? { ally: s.allies[i + 1] } : {}) });
       const m = MAPS.find((x) => x.id === s.mapId) ?? MAPS[0];
-      this.handlers.start({ seed: m.seed, players, startCredits: s.credits, mapW: m.w, mapH: m.h, mapWater: m.water, ...(m.layout ? { mapLayout: m.layout } : {}) }, { fog: s.fog });
+      this.handlers.start({ seed: m.seed, players, startCredits: s.credits, mapW: m.w, mapH: m.h, mapWater: m.water, ...(m.layout ? { mapLayout: m.layout } : {}) }, { fog: s.fog, fogKeep: s.fog && s.fogKeep });
     };
     startBtn.addEventListener('click', start);
 
@@ -561,13 +563,17 @@ export class Screens {
             segmented(
               'Urush tumani',
               [
-                { id: 'on', label: 'Yoqilgan' },
+                { id: 'on', label: 'Klassik' },
+                { id: 'keep', label: 'Ochiq qoladi' },
                 { id: 'off', label: "O'chirilgan" },
               ],
-              s.fog ? 'on' : 'off',
-              (v) => (s.fog = v === 'on'),
+              !s.fog ? 'off' : s.fogKeep ? 'keep' : 'on',
+              (v) => {
+                s.fog = v !== 'off';
+                s.fogKeep = v === 'keep';
+              },
             ),
-            "Yoqilganda faqat o'z qo'shinlaringiz ko'rgan joylar ochiladi.",
+            "Klassik: qo'shin ketgach joy xiralashadi. Ochiq qoladi: bir marta borilgan joy doim ochiq.",
           ),
         ),
         h('div', { class: 'setup-right' }, field('Xarita', picker.el)),

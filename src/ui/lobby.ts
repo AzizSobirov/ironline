@@ -358,13 +358,14 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
               segmented(
                 'Urush tumani',
                 [
-                  { id: 'on', label: 'Yoqilgan' },
+                  { id: 'on', label: 'Klassik' },
+                  { id: 'keep', label: 'Ochiq qoladi' },
                   { id: 'off', label: "O'chirilgan" },
                 ],
-                cfg.fog ? 'on' : 'off',
-                (v) => sendConfig({ ...cfg, fog: v === 'on' }),
+                !cfg.fog ? 'off' : cfg.fogKeep ? 'keep' : 'on',
+                (v) => sendConfig({ ...cfg, fog: v !== 'off', fogKeep: v === 'keep' }),
               ),
-              "Yoqilganda faqat o'z qo'shinlaringiz ko'rgan joylar ochiladi.",
+              "Klassik: qo'shin ketgach joy xiralashadi. Ochiq qoladi: bir marta borilgan joy doim ochiq.",
             ),
           ),
           h('div', { class: 'setup-right' }, field('Xarita', picker.el)),
@@ -374,7 +375,7 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
       const info: [string, string][] = [
         ['Xarita', `${map.name} · ${map.w}×${map.h}`],
         ["Boshlang'ich kredit", fmtNum(cfg.startCredits)],
-        ['Tuman', cfg.fog ? 'Yoqilgan' : "O'chirilgan"],
+        ['Tuman', !cfg.fog ? "O'chirilgan" : cfg.fogKeep ? 'Ochiq qoladi' : 'Klassik'],
         ['Rejim', cfg.teams ? 'Jamoalar' : "Har kim o'zi uchun"],
         ['AI raqiblar', String(cfg.ai.length)],
       ];

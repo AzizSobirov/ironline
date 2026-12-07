@@ -22,6 +22,8 @@ export const HASH_EVERY = 20; // tik
 
 export interface NetGameOptions {
   fog: boolean;
+  /** Borilgan joy ochiq qoladi (yo'q — klassik tuman). */
+  fogKeep?: boolean;
 }
 
 export interface RoomInfo {
@@ -43,6 +45,8 @@ export interface LobbyConfig {
   mapIndex: number; // ui/maps.ts dagi MAPS indeksi
   startCredits: number;
   fog: boolean;
+  /** Tuman rejimi: borilgan joy ochiq qoladi (yo'q — klassik). */
+  fogKeep?: boolean;
   ai: Array<'easy' | 'normal' | 'hard'>; // qo'shimcha AI raqiblar (odamlar + ai <= MAX_PLAYERS va xarita sig'imi)
   /** Jamoalar rejimi (aks holda har kim o'zi uchun). */
   teams?: boolean;

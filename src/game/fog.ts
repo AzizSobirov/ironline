@@ -54,6 +54,8 @@ export interface FogView {
 export class Fog implements FogView {
   /** Sozlama: tuman yoqilganmi. */
   enabled = true;
+  /** Rejim: true — birliklar borgan joy ochiq qoladi; false — klassik (ketgach xira bo'ladi). */
+  keep = false;
   /** O'yin tugadi / mag'lub bo'ldik — hamma narsa ochiq. */
   revealed = false;
   version = 0;
@@ -77,8 +79,9 @@ export class Fog implements FogView {
   }
 
   /** Yangi o'yin. */
-  reset(map: MapView, team: number, enabled: boolean): void {
+  reset(map: MapView, team: number, enabled: boolean, keep = this.keep): void {
     this.enabled = enabled;
+    this.keep = keep;
     this.revealed = false;
     this.team = team;
     this.w = map.w;
@@ -163,8 +166,10 @@ export class Fog implements FogView {
       if (r <= 0) continue;
       this.revealCircle(e.x, e.y, r, true);
     }
-    // Birliklar bir marta borgan joy ochiq qoladi (ortga qaytganda ham tuman yopilmaydi)
-    for (let i = 0; i < st.length; i++) if (ex[i]) st[i] = FOG_VISIBLE;
+    // "Ochiq qoladi" rejimi: birliklar bir marta borgan joy ochiq qoladi (ortga qaytganda ham tuman yopilmaydi).
+    // Klassik rejim: ketgach joy xira (o'rganilgan) bo'ladi.
+    const seen = this.keep ? FOG_VISIBLE : FOG_EXPLORED;
+    for (let i = 0; i < st.length; i++) if (st[i] === 0 && ex[i]) st[i] = seen;
     // Uchayotgan o'z/ittifoqchi atom raketasi yo'lini ochib boradi; portlasa yoki urib tushirilsa
     // snaryad yo'qoladi va tuman yana yopiladi.
     for (const p of world.projectiles) {

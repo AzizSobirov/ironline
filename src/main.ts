@@ -204,7 +204,7 @@ async function main(): Promise<void> {
     fog: () => options.fog,
     setFog: (on) => {
       options.fog = on;
-      renderer.setFog(on, LOCAL_TEAM);
+      renderer.setFog(on, LOCAL_TEAM, !!options.fogKeep);
     },
     enemyAi: () => (world?.players.find((p) => p.team === 1)?.ai ?? null) as AiLevel | null,
     setEnemyAi: (level) => world?.sandboxSetAi(1, level),
@@ -286,7 +286,7 @@ async function main(): Promise<void> {
     chatter = new AiChatter(s.seed);
     chat.clear();
     renderer.setWorld(world);
-    renderer.setFog(options.fog, LOCAL_TEAM);
+    renderer.setFog(options.fog, LOCAL_TEAM, !!options.fogKeep);
     queue = [];
     cmdLog.clear();
     acc = 0;
@@ -854,7 +854,7 @@ async function main(): Promise<void> {
       return cmdLog;
     },
     submit: (cmd: Command) => ctx.submit(cmd),
-    newGame: (s?: Partial<GameSetup> & { fog?: boolean }) =>
+    newGame: (s?: Partial<GameSetup> & { fog?: boolean; fogKeep?: boolean }) =>
       newGame(
         {
           seed: s?.seed ?? 20260,
@@ -868,7 +868,7 @@ async function main(): Promise<void> {
           mapWater: s?.mapWater,
           mapLayout: s?.mapLayout,
         },
-        { fog: s?.fog ?? true },
+        { fog: s?.fog ?? true, fogKeep: s?.fogKeep ?? false },
       ),
     verify,
     ctrl,

@@ -208,9 +208,11 @@ export class Renderer implements RendererApi {
     this.buildFogTexture(world.map.w, world.map.h);
   }
 
-  setFog(enabled: boolean, localTeam: number): void {
+  /** keep: borilgan joy ochiq qoladimi (berilmasa — joriy rejim saqlanadi). */
+  setFog(enabled: boolean, localTeam: number, keep = this.fog.keep): void {
     this.localTeam = localTeam;
-    if (this.world) this.fog.reset(this.world.map, localTeam, enabled);
+    this.fog.keep = keep;
+    if (this.world) this.fog.reset(this.world.map, localTeam, enabled, keep);
     else this.fog.enabled = enabled;
     this.clearMemoViews();
     this.fogVer = -1;

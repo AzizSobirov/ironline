@@ -33,6 +33,6 @@ export function buildNetSetup(config: LobbyConfig, humans: LobbyPlayer[]): { set
   });
   return {
     setup: { seed: m.seed, players, startCredits: config.startCredits | 0, mapW: m.w, mapH: m.h, mapWater: m.water, ...(m.layout ? { mapLayout: m.layout } : {}) },
-    opts: { fog: !!config.fog },
+    opts: { fog: !!config.fog, ...(config.fog && config.fogKeep ? { fogKeep: true } : {}) },
   };
 }
