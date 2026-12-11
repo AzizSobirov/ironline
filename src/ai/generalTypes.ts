@@ -23,6 +23,8 @@ export interface GeneralState {
   others: GeneralOther[];
   /** Oxirgi voqealar (qisqa matn, masalan "6 ta birlik yo'qotildi"). */
   events: string[];
+  /** Oxirgi chat qatorlari ("ism: matn") — `say` takrorlanmasin. */
+  chat: string[];
 }
 
 export interface GeneralOther {

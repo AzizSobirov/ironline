@@ -35,8 +35,14 @@ const FAIL_PAUSE_AFTER = 3;
 const FAIL_PAUSE_MS = 120_000;
 /** Hech kimga atalmagan xabarlarga javoblar orasida kamida. */
 const ALL_REPLY_GAP_MS = 6_000;
-/** Bir nechta AI javobi orasidagi pauza. */
-const REPLY_STAGGER_MS = 1_400;
+/** Bir nechta AI javobi orasidagi pauza (ikkinchisi birinchisidan keyin). */
+const REPLY_STAGGER_MS = 1_200;
+
+/** Odam shu matnni yozishiga taxminiy vaqt: o'ylash + ~25 belgi/s, 1.5..4.5 s; biroz tasodif. */
+function typingMs(text: string): number {
+  const base = 700 + text.length * 40 + Math.random() * 700;
+  return Math.min(4500, Math.max(1500, base));
+}
 
 export interface GeneralHooks {
   /** Sim'ga buyruq (lokal navbat yoki lockstep). */
@@ -83,6 +89,7 @@ export class AiGeneral {
   private readonly logs = new Map<number, TeamLog>();
   private readonly history: Array<{ name: string; text: string }> = [];
   private chatBusy = false;
+  private readonly said: string[] = [];
   private lastAllReply = 0;
   private chatPending: { req: ChatRequest; fallback?: () => void } | null = null;
 
@@ -164,6 +171,7 @@ export class AiGeneral {
     this.busy.add(team);
     try {
       const st = summarize(w, team, this.hooks.nameOf, this.log(team));
+      st.chat = this.history.slice(-6).map((h) => `${h.name}: ${h.text}`);
       this.logs.delete(team);
       const r = await fetchJson<PlanReply>(
         `${this.base}/ai/plan`,
@@ -174,15 +182,29 @@ export class AiGeneral {
       this.fails = 0;
       this.hooks.submit({ type: 'aiPlan', ai: team, stance: r.stance, focus: r.focus, target: typeof r.target === 'number' ? r.target : -1 });
       const say = typeof r.say === 'string' ? r.say.trim() : '';
-      if (say && Date.now() - (this.lastSay.get(team) ?? 0) >= SAY_GAP_MS) {
+      if (say && !this.recentlySaid(say) && Date.now() - (this.lastSay.get(team) ?? 0) >= SAY_GAP_MS) {
         this.lastSay.set(team, Date.now());
-        this.hooks.say(team, say);
+        this.speak(team, say);
       }
     } catch {
       if (!this.disposed) this.failed();
     } finally {
       this.busy.delete(team);
     }
+  }
+
+  /** Shu gap (yoki deyarli shunisi) yaqinda chatda bo'lganmi — ikki AI bir xil gapirmasin. */
+  private recentlySaid(text: string): boolean {
+    const k = squash(text);
+    return this.said.includes(k) || this.history.some((h) => squash(h.text) === k);
+  }
+
+  /** AI gapini chiqarish (tarmoqda server qaytarguncha ham takror tekshiruvi ishlashi uchun darhol yodda tutiladi). */
+  private speak(team: number, text: string): void {
+    if (this.disposed || this.recentlySaid(text)) return;
+    this.said.push(squash(text));
+    if (this.said.length > 12) this.said.shift();
+    this.hooks.say(team, text);
   }
 
   /** Chatdagi har qanday qatorni tarixga yozish (kontekst uchun). */
@@ -237,6 +259,7 @@ export class AiGeneral {
 
   private async chat(req: ChatRequest, fallback?: () => void): Promise<void> {
     this.chatBusy = true;
+    const t0 = Date.now();
     try {
       const r = await fetchJson<ChatReply>(
         `${this.base}/ai/chat`,
@@ -246,14 +269,16 @@ export class AiGeneral {
       if (this.disposed) return;
       this.fails = 0;
       const lines = Array.isArray(r.replies) ? r.replies : [];
-      let delay = 0;
+      // odamday: javob "yozilishiga" vaqt ketadi (so'rov kutilgan vaqt ham hisobga olinadi), keyingi AI undan keyin yozadi
+      let at = 0;
       for (const l of lines.slice(0, 3)) {
         if (typeof l?.text !== 'string' || !l.text.trim() || typeof l.team !== 'number') continue;
-        const { team, text } = l;
-        // bir nechta AI javobi — tabiiyroq bo'lishi uchun ketma-ket
-        if (delay === 0) this.hooks.say(team, text.trim());
-        else setTimeout(() => !this.disposed && this.hooks.say(team, text.trim()), delay);
-        delay += REPLY_STAGGER_MS;
+        const team = l.team;
+        const text = l.text.trim();
+        at = Math.max(at + REPLY_STAGGER_MS, typingMs(text) - (Date.now() - t0));
+        const delay = Math.max(0, at);
+        if (delay === 0) this.speak(team, text);
+        else setTimeout(() => this.speak(team, text), delay);
       }
       if (!lines.length) fallback?.();
     } catch {
@@ -270,6 +295,11 @@ export class AiGeneral {
 }
 
 // ---------------------------------------------------------------- holat xulosasi
+
+/** Taqqoslash uchun: kichik harf, faqat harf/raqam. */
+function squash(s: string): string {
+  return s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+}
 
 function armyValue(w: World, team: number): number {
   let v = 0;
@@ -374,5 +404,6 @@ export function summarize(w: World, team: number, nameOf: (team: number) => stri
     },
     others: [...other.values()],
     events,
+    chat: [],
   };
 }
