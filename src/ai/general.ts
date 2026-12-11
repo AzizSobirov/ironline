@@ -323,6 +323,7 @@ export function summarize(w: World, team: number, nameOf: (team: number) => stri
   let myArmy = 0;
   let hqHp = 0;
   let hq: { x: number; y: number } | null = null;
+  const otherHq = new Map<number, { x: number; y: number }>();
   for (const p of w.players) {
     if (p.team === team || !p.alive) continue;
     other.set(p.team, {
@@ -335,6 +336,8 @@ export function summarize(w: World, team: number, nameOf: (team: number) => stri
       buildings: 0,
       income: w.incomeOf(p.team),
       hqHpPct: 0,
+      dist: -1,
+      atMyBase: false,
       plan: p.ai && !w.isEnemy(team, p.team) ? w.aiPlanOf(p.team) : null,
     });
   }
@@ -360,7 +363,10 @@ export function summarize(w: World, team: number, nameOf: (team: number) => stri
     if (!o) continue;
     if (d.category === 'building') {
       o.buildings++;
-      if (d.isCommander) o.hqHpPct = Math.round((e.hp * 100) / d.hp);
+      if (d.isCommander) {
+        o.hqHpPct = Math.round((e.hp * 100) / d.hp);
+        otherHq.set(e.team, { x: e.x, y: e.y });
+      }
     } else if (d.weapon) {
       o.armyValue += d.cost;
       if (d.move === 'air') o.airValue += d.cost;
@@ -378,8 +384,13 @@ export function summarize(w: World, team: number, nameOf: (team: number) => stri
       const dy = e.y - hq.y;
       if (dx * dx + dy * dy < R * R) {
         underAttack = true;
-        break;
+        const o = other.get(e.team);
+        if (o) o.atMyBase = true;
       }
+    }
+    for (const [t, p] of otherHq) {
+      const o = other.get(t)!;
+      o.dist = Math.round(Math.sqrt((p.x - hq.x) ** 2 + (p.y - hq.y) ** 2) / 1000);
     }
   }
   const topArmy = Object.fromEntries(Object.entries(army).sort((a, b) => b[1] - a[1]).slice(0, 10));

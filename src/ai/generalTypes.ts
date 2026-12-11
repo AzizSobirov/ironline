@@ -37,6 +37,10 @@ export interface GeneralOther {
   buildings: number;
   income: number;
   hqHpPct: number;
+  /** Shtablar orasidagi masofa (tile); noma'lum bo'lsa -1. */
+  dist: number;
+  /** Uning qurolli birliklari hozir mening bazamda. */
+  atMyBase: boolean;
   /** Ittifoqchi AI'ning joriy rejasi (kelishib hujum qilish uchun); boshqalar uchun null. */
   plan: AiPlan | null;
 }

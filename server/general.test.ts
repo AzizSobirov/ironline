@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { Gemini, KeyPool, keysFromEnv, type FetchLike } from './gemini';
-import { createGeneral } from './general';
+import { checkPlan, cleanState, createGeneral } from './general';
 
 const ok = (obj: unknown) => ({ status: 200, text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(obj) }] } }] }) });
 const err = (status: number, body: string) => ({ status, text: async () => body });
@@ -113,5 +113,29 @@ describe('general HTTP', () => {
     const r = await s.call('/ai/chat', { from: 'Aziz', fromTeam: 0, text: 'salom hammaga', history: [], ais, mode: 'all', to: [] });
     expect(r.json.replies.map((x: { team: number }) => x.team)).toEqual([1, 2]);
     await s.close();
+  });
+});
+
+describe('checkPlan: adolatli nishon', () => {
+  const base = (others: Record<string, unknown>[]) =>
+    cleanState({ minute: 9, me: { team: 1, name: 'Burgut' }, others, events: [], chat: [] });
+  const o = (team: number, dist: number, extra: Record<string, unknown> = {}) => ({
+    team, name: 'X' + team, ally: false, armyValue: 4000, income: 30, hqHpPct: 100, buildings: 10, dist, ...extra,
+  });
+
+  it('uzoqdagi oddiy raqib (odam) nishondan olinadi', () => {
+    const st = base([o(0, 120, { human: true }), o(2, 45), o(3, 80)]);
+    expect(checkPlan({ stance: 'attack', focus: 'auto', target: 0 }, st).target).toBe(-1);
+    expect(checkPlan({ stance: 'attack', focus: 'auto', target: 2 }, st).target).toBe(2);
+  });
+
+  it('bazaga kirgan yoki juda kuchli raqib nishonda qoladi', () => {
+    expect(checkPlan({ target: 0 }, base([o(0, 120, { atMyBase: true }), o(2, 45)])).target).toBe(0);
+    expect(checkPlan({ target: 0 }, base([o(0, 120, { armyValue: 12000 }), o(2, 45)])).target).toBe(0);
+  });
+
+  it("dushman odammi — modelga ko'rsatilmaydi", () => {
+    const st = base([o(0, 50, { human: true })]);
+    expect('human' in st.others[0]).toBe(false);
   });
 });

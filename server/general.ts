@@ -69,8 +69,12 @@ export function cleanState(raw: unknown) {
     others: others.map((o: Record<string, any>) => ({
       team: int(o?.team, 0, 7),
       name: str(o?.name, GENERAL_NAME_MAX),
-      human: bool(o?.human),
+      // dushman odammi yoki AI — nishon tanlashga ta'sir qilmasin (hammasi odamga yopirilmasin);
+      // ittifoqchi odamni esa qo'llab-quvvatlash uchun bilish kerak
+      ...(bool(o?.ally) ? { human: bool(o?.human) } : {}),
       ally: bool(o?.ally),
+      dist: int(o?.dist, -1, 9999),
+      atMyBase: bool(o?.atMyBase),
       armyValue: int(o?.armyValue, 0, 1e7),
       airValue: int(o?.airValue, 0, 1e7),
       buildings: int(o?.buildings, 0, 999),
@@ -134,7 +138,7 @@ const VOICE =
   "turtle — xotirjam, sabrli, 'shoshma'; raider — ayyor, hazilkash; balanced — oddiy, do'stona.\n" +
   "Namunalar (aynan ko'chirmang, faqat ohang uchun): 'xa ko'ramiz kim yutarkan', 'Aziz sen hali bazangni qurib ol avval)))', " +
   "'shoshma, hammasi oldinda', 'bu safar omading kelmadi bro', 'qara-yu chap tomoningga', 'gg wp, revansh?', 'xd yaxshi urinish', " +
-  "'Burgut menga xalaqit berma, Aziz meniki 😏'.\n";
+  "'Burgut, navbat senga ham keladi 😏'.\n";
 
 const PLAN_SYSTEM =
   `Siz RTS o'yinidagi AI raqibning bosh generalisiz. ${GAME}\n` +
@@ -144,7 +148,11 @@ const PLAN_SYSTEM =
   "focus: land/armor/air/artillery/auto — qaysi qo'shin turini ko'proq chiqarish. Raqibda havo kam bo'lsa air kuchli; " +
   "raqibda turret ko'p bo'lsa artillery; raqibda yengil birlik ko'p bo'lsa armor.\n" +
   "target: hujum qilinadigan dushman jamoa raqami (others ichidagi ally=false bo'lganlardan), yoki -1. " +
-  "Zaif yoki yaradorni tugatish, eng xavflisini to'xtatish — o'zingiz hal qiling. Ittifoqchiga (ally=true) hech qachon.\n" +
+  "Ittifoqchiga (ally=true) hech qachon. ally=false bo'lgan HAMMA — dushman, boshqa AI'lar ham; har kim o'zi uchun o'yinda " +
+  "odam o'yinchini alohida nishon qilmang (dushman odammi-AI'mi sizga ko'rsatilmaydi va ahamiyati yo'q). Nishonni shunday tanlang: " +
+  "1) atMyBase=true — bazangizga bostirib kirgan bo'lsa, avval o'shani qaytaring/javob bering; 2) aks holda yaqinroq (dist kichik) va zaifroq " +
+  "(armyValue past, hqHpPct past) raqib; 3) bitta raqib boshqalardan ancha kuchli bo'lib ketsa (income/armyValue ikki baravar) — uni to'xtatish. " +
+  "Uzoqdagi kuchli raqibga yaqindagi zaifni qoldirib bormang.\n" +
   "Jamoaviy o'yin: ally=true AI'larning `plan` i — ularning joriy rejasi. Ittifoqchilar bilan kelishib harakat qiling: " +
   "ittifoqchi kimgadir hujum qilayotgan bo'lsa (stance=attack, target), imkon bo'lsa o'sha raqibga birga uring (ikki tomondan bosim); " +
   "ittifoqchi mudofaada (defend) va siz kuchli bo'lsangiz, uni bosayotgan raqibga hujum qilib yordam bering; " +
@@ -204,7 +212,24 @@ export function checkPlan(raw: unknown, state: ReturnType<typeof cleanState>): P
   const focus = AI_FOCUSES.includes(r.focus as AiFocus) ? (r.focus as AiFocus) : 'auto';
   const enemies = state.others.filter((o) => !o.ally).map((o) => o.team);
   const t = typeof r.target === 'number' ? Math.trunc(r.target) : -1;
-  return { stance, focus, target: enemies.includes(t) ? t : -1, say: str(r.say, 120) };
+  return { stance, focus, target: enemies.includes(t) ? fairTarget(t, state) : -1, say: str(r.say, 120) };
+}
+
+/**
+ * Model ko'pincha ismdan odamni sezib, hamma AI odamga yopiriladi. Uzoqdagi nishonni faqat asos bo'lsa qoldiramiz:
+ * bazamga kirgan, boshqalardan ancha kuchli, ittifoqchi ham o'shani uryapti yoki yaqinlardan biri. Aks holda -1 —
+ * skript AI eng yaqin raqibni o'zi tanlaydi.
+ */
+function fairTarget(t: number, state: ReturnType<typeof cleanState>): number {
+  const enemies = state.others.filter((o) => !o.ally);
+  const tgt = enemies.find((o) => o.team === t);
+  if (!tgt || tgt.atMyBase || tgt.dist < 0) return t;
+  if (state.others.some((o) => o.ally && o.plan?.target === t)) return t;
+  const power = (o: (typeof enemies)[number]) => o.armyValue + o.income * 60;
+  const rest = enemies.filter((o) => o !== tgt);
+  if (rest.length === 0 || power(tgt) * 10 >= Math.max(...rest.map(power)) * 16) return t;
+  const near = Math.min(...enemies.filter((o) => o.dist >= 0).map((o) => o.dist));
+  return tgt.dist * 10 <= near * 14 ? t : -1;
 }
 
 export function checkChat(raw: unknown, req: ReturnType<typeof cleanChat>): ChatReply | null {
