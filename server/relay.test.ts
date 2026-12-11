@@ -508,3 +508,34 @@ describe('relay chat', () => {
     expect(await a.c.next('chat')).toEqual({ t: 'chat', id: b.id, team: 1, name: 'p1', text: 'gg' });
   });
 });
+
+describe('relay aiChat', () => {
+  it('only host, only in game, only for setup AI teams; broadcast with AI name', async () => {
+    const ps = await joinRoom(['H', 'G']);
+    const setup = { seed: 1, players: [{ team: 0, ai: null }, { team: 1, ai: null }, { team: 2, ai: 'hard' }], startCredits: 1000 };
+    ps[1].c.send({ t: 'aiChat', team: 2, text: 'lobby' }); // o'yindan oldin — e'tiborsiz
+    ps[0].c.send({ t: 'start', setup, opts: { fog: false } });
+    await ps[0].c.next('start');
+    await ps[1].c.next('start');
+    ps[1].c.send({ t: 'aiChat', team: 2, text: 'not host' });
+    ps[0].c.send({ t: 'aiChat', team: 1, text: 'human team' });
+    ps[0].c.send({ t: 'aiChat', team: 2, text: '  salom G  ' });
+    const m = await ps[1].c.next('chat');
+    expect(m).toEqual({ t: 'chat', id: -1, team: 2, name: 'Alpomish', text: 'salom G' });
+    await settle();
+    expect(ps[1].c.has('chat')).toBe(false);
+  });
+
+  it('aiPlan commands pass only from host', async () => {
+    const [a, b] = await startGame(2, 'q');
+    const plan = { type: 'aiPlan', ai: 2, stance: 'defend', focus: 'auto', target: -1 };
+    const stop = { type: 'stop', ids: [3] };
+    a.c.send({ t: 'cmds', tick: 0, cmds: [plan] });
+    b.c.send({ t: 'cmds', tick: 0, cmds: [plan, stop] });
+    const t = await a.c.next('turn');
+    expect(t.cmds).toEqual([
+      { team: 0, cmd: plan },
+      { team: 1, cmd: stop },
+    ]);
+  });
+});

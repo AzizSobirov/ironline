@@ -103,7 +103,7 @@ export function makePersona(rng: Rng, level: AiLevel, p: AiParams): Persona {
       p.attackBase = Math.trunc((p.attackBase * 130) / 100);
       per.favorites = ['heavy_tank', 'artillery', 'pd_tank', 'aa_truck'];
       per.laserTurrets = 3;
-      per.useNuke = level === 'hard';
+      per.useNuke = level === 'hard' || level === 'brutal';
       break;
     case 'raider':
       p.airFromTick = p.airFromTick > 0 ? Math.trunc((p.airFromTick * 70) / 100) : 10 * MIN;
@@ -113,7 +113,7 @@ export function makePersona(rng: Rng, level: AiLevel, p: AiParams): Persona {
       per.drones = 2;
       break;
     case 'balanced':
-      per.useNuke = level === 'hard' && rng.int(2) === 0;
+      per.useNuke = level === 'brutal' || (level === 'hard' && rng.int(2) === 0);
       per.useTransport = hardish && rng.int(3) === 0;
       per.pdEvery = rng.int(2) === 0 ? 8 : 0;
       break;

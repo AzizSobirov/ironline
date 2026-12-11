@@ -244,6 +244,12 @@ export class NetClient {
     if (t) this.send({ t: 'chat', text: t });
   }
 
+  /** Xost: AI general gapini AI nomidan tarqatish. */
+  sendAiChat(team: number, text: string): void {
+    const t = text.trim().slice(0, CHAT_MAX);
+    if (t) this.send({ t: 'aiChat', team, text: t });
+  }
+
   /** Ataylab uzilish: xonadan chiqib (qayta qo'shilish tokeni bekor bo'ladi) ulanishni yopadi. */
   close(): void {
     clearInterval(this.watchdog);

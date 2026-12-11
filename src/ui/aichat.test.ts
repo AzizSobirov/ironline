@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GameSetup } from '../sim/types';
 import { TICKS_PER_SECOND, World } from '../sim/world';
-import { AI_GLOBAL_COOLDOWN, AI_TEAM_COOLDOWN, AiChatter } from './aichat';
+import { AI_GLOBAL_COOLDOWN, AI_TEAM_COOLDOWN, AiChatter, aiName } from './aichat';
 import type { ChatLine } from './chat';
 
 function aiSetup(seed: number, n = 2): GameSetup {
@@ -42,7 +42,7 @@ describe('AiChatter', () => {
     expect(a.length).toBeGreaterThan(0);
     for (const { line } of a) {
       expect(line.kind).toBe('ai');
-      expect(line.name.startsWith('AI · ')).toBe(true);
+      expect(line.name).toBe(aiName(line.team));
       expect(line.text.length).toBeGreaterThan(0);
     }
   });

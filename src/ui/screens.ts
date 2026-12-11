@@ -8,7 +8,7 @@ import type { Stats } from './stats';
 import { UI_ICONS } from './icons';
 import { fullscreenSupported, isFullscreen, onFullscreenChange, toggleFullscreen } from './fullscreen';
 import { buildLobby, type LobbyUi, type LobbyView } from './lobby';
-import type { LobbyConfig } from '../net/protocol';
+import { aiDisplayName, type LobbyConfig } from '../net/protocol';
 import { installMode, isStandalone, onInstallChange, promptInstall } from './pwa';
 
 export const GAME_TITLE = 'Ironline';
@@ -64,6 +64,7 @@ export const LEVELS: { id: AiLevel; label: string }[] = [
   { id: 'easy', label: 'Oson' },
   { id: 'normal', label: "O'rta" },
   { id: 'hard', label: 'Qiyin' },
+  { id: 'brutal', label: 'Dahshatli' },
 ];
 export const CREDITS = [1000, 2000, 5000];
 /** Jamoalar rejimidagi ittifoqlar. */
@@ -471,14 +472,14 @@ export class Screens {
         ),
       );
       for (let i = 0; i < s.opponents; i++) {
-        const name = s.teams && s.allies[i + 1] === s.allies[0] ? `Ittifoqchi ${i + 1}` : `Raqib ${i + 1}`;
+        const name = `${s.teams && s.allies[i + 1] === s.allies[0] ? 'Ittifoqchi' : 'Raqib'} · ${aiDisplayName(i + 1)}`;
         oppRows.append(
           h(
             'div',
             { class: 'opp-row' },
             h('span', { class: 'opp-swatch', 'data-team': String(i + 1), 'aria-hidden': 'true' }),
             s.teams ? teamSeg(i + 1, `AI ${i + 1}`) : null,
-            h('span', { class: 'opp-name' }, s.teams ? `AI ${i + 1}` : name),
+            h('span', { class: 'opp-name', title: "Chatda shu ism bilan murojaat qilsangiz, aynan u javob beradi" }, s.teams ? aiDisplayName(i + 1) : name),
             segmented(`AI ${i + 1} darajasi`, LEVELS, s.levels[i], (v) => (s.levels[i] = v)),
           ),
         );

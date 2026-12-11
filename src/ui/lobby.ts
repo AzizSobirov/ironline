@@ -4,7 +4,7 @@ import { defaultAlly, MAPS } from './maps';
 import type { AiLevel } from '../sim/types';
 import { fmtNum, h } from './dom';
 import { ALLIES, CREDITS, LEVELS, field, mapPicker, segmented, type ScreenHandlers } from './screens';
-import { MAX_PLAYERS, ROOM_NAME_MAX, type LobbyConfig, type RoomInfo, type ServerMsg } from '../net/protocol';
+import { MAX_PLAYERS, ROOM_NAME_MAX, aiDisplayName, type LobbyConfig, type RoomInfo, type ServerMsg } from '../net/protocol';
 import { defaultServerAddr } from '../net/client';
 
 export interface LobbyView {
@@ -281,7 +281,7 @@ export function buildLobby(initial: LobbyView, handlers: ScreenHandlers, back: (
           { class: 'opp-row' },
           h('span', { class: 'opp-swatch', 'data-team': String(team), 'aria-hidden': 'true' }),
           allyEl,
-          h('span', { class: 'opp-name' }, `AI ${i + 1}`),
+          h('span', { class: 'opp-name', title: "Chatda shu ism bilan murojaat qilsangiz, aynan u javob beradi" }, aiDisplayName(team)),
           isHost
             ? segmented(`AI ${i + 1} darajasi`, LEVELS, lvl as AiLevel, (v) => {
                 const ai = [...cfg.ai];

@@ -42,6 +42,7 @@ const AI_OPTS: { id: AiLevel | 'none'; label: string }[] = [
   { id: 'easy', label: 'Oson' },
   { id: 'normal', label: "O'rta" },
   { id: 'hard', label: 'Qiyin' },
+  { id: 'brutal', label: 'Dahshatli' },
 ];
 
 type Seg<T> = { el: HTMLElement; sync: (v: T) => void };

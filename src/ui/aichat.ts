@@ -4,6 +4,7 @@
 import type { SimEvent, WorldView } from '../sim/types';
 import { TICKS_PER_SECOND } from '../sim/world';
 import type { ChatLine } from './chat';
+import { aiDisplayName } from '../net/protocol';
 
 const S = TICKS_PER_SECOND;
 export const AI_TEAM_COOLDOWN = 25 * S; // bitta AI xabarlari orasida
@@ -17,7 +18,6 @@ const LOSING_CHECK = 5 * S;
 const LOSING_MAX_ENTITIES = 5;
 const LOSING_REPEAT = 90 * S;
 
-const NAMES = ['Temir', 'Burgut', 'Chaqmoq', 'Qoya'];
 
 type Cat =
   | 'greet'
@@ -274,14 +274,17 @@ export class AiChatter {
   }
 
   /** Bir kishilik o'yinda odam xabariga javob (tik + matn bo'yicha deterministik). */
-  reply(w: WorldView, text: string): ChatLine[] {
-    const ais = aiTeams(w);
+  /** to — ismi bilan murojaat qilingan AI'lar: o'shalardan biri albatta javob beradi. */
+  reply(w: WorldView, text: string, to?: readonly number[]): ChatLine[] {
+    const alive = aiTeams(w);
+    const direct = to ? to.filter((t) => alive.includes(t)) : [];
+    const ais = direct.length ? direct : alive;
     if (!ais.length) return [];
     const s = normalize(text);
     if (!s) return [];
     const th = strHash(s);
     const h = hash(this.seed, w.tick, th, 4242);
-    if (h % 1000 >= 700) return [];
+    if (!direct.length && h % 1000 >= 700) return [];
     const team = pick(ais, hash(this.seed, w.tick, th, 17));
     return [this.line(team, replyCat(s), hash(this.seed, w.tick, th, team))];
   }
@@ -294,14 +297,19 @@ export class AiChatter {
     const list = PHRASES[cat];
     let i = h % list.length;
     const key = `${team}:${cat}`;
-    if (list.length > 1 && this.lastPhrase.get(key) === i) i = (i + 1) % list.length;
+    // shu AI ham, boshqa AI ham shu turdagi oxirgi iborani takrorlamasin (ikki AI bir xil salomlashmasin)
+    const usedTeam = this.lastPhrase.get(key);
+    const usedAny = this.lastPhrase.get(`*:${cat}`);
+    for (let k = 0; k < 2 && list.length > 2 && (i === usedTeam || i === usedAny); k++) i = (i + 1) % list.length;
+    if (list.length === 2 && i === usedTeam) i = 1 - i;
     this.lastPhrase.set(key, i);
+    this.lastPhrase.set(`*:${cat}`, i);
     return { name: aiName(team), team, text: list[i], kind: 'ai' };
   }
 }
 
 export function aiName(team: number): string {
-  return `AI · ${NAMES[team] ?? `#${team + 1}`}`;
+  return aiDisplayName(team);
 }
 
 function aiTeams(w: WorldView): number[] {

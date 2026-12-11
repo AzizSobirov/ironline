@@ -14,7 +14,10 @@ import { Hasher, Rng, TILE, dist, idiv } from './math';
 import { findPath, nearestPassable } from './pathfinding';
 import {
   Terrain,
+  AI_FOCUSES,
+  AI_STANCES,
   type AiLevel,
+  type AiPlan,
   type Command,
   type Entity,
   type GameSetup,
@@ -671,6 +674,10 @@ export class World implements WorldView {
   // =================================================================== buyruqlar
 
   private applyCommand(team: number, cmd: Command): void {
+    if (cmd && typeof cmd === 'object' && cmd.type === 'aiPlan') {
+      this.applyAiPlan(team, cmd);
+      return;
+    }
     const p = this.player(team);
     if (!p || !p.alive || !cmd || typeof cmd !== 'object') return;
     try {
@@ -1036,6 +1043,26 @@ export class World implements WorldView {
 
   // =================================================================== AI
 
+  /** General rejasi: faqat odam o'yinchidan (mag'lub bo'lgan/tomoshabin xost ham yubora oladi), faqat AI jamoasiga. */
+  private applyAiPlan(team: number, c: Extract<Command, { type: 'aiPlan' }>): void {
+    const sender = this.player(team);
+    if (!sender || sender.ai !== null) return;
+    const ai = typeof c.ai === 'number' ? this.ais[c.ai] : undefined;
+    if (!ai || !AI_STANCES.includes(c.stance) || !AI_FOCUSES.includes(c.focus)) return;
+    const target = Number.isInteger(c.target) && this.player(c.target) && this.isEnemy(c.ai, c.target) ? c.target : -1;
+    ai.setPlan({ stance: c.stance, focus: c.focus, target }, this.tick);
+  }
+
+  /** AI jamoasining xarakteri (uslub nomi) — generalga holat uchun. */
+  aiStyleOf(team: number): string {
+    return this.ais[team]?.persona.style ?? '';
+  }
+
+  /** AI jamoasining joriy general rejasi (UI/generalga holat uchun). */
+  aiPlanOf(team: number): AiPlan | null {
+    return this.ais[team]?.plan ?? null;
+  }
+
   private runAi(): void {
     for (const p of this.players) {
       const ai = this.ais[p.team];
@@ -1058,7 +1085,12 @@ export class World implements WorldView {
 
   private economy(): void {
     if (this.tick === 0 || this.tick % INCOME_PERIOD !== 0) return;
-    for (const p of this.players) if (p.alive) p.credits += this.incomeOf(p.team);
+    for (const p of this.players) {
+      if (!p.alive) continue;
+      const inc = this.incomeOf(p.team);
+      // "Dahshatli" AI: +50% daromad (klassik RTS "brutal" bonusi)
+      p.credits += p.ai === 'brutal' ? inc + Math.trunc(inc / 2) : inc;
+    }
   }
 
   // =================================================================== panjara

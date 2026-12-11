@@ -8,14 +8,16 @@ import { TICK_MS, World } from './sim/world';
 import type { Command, GameSetup, TeamCommand } from './sim/types';
 import { Controller } from './ui/controller';
 import { LOCAL_TEAM, setLocalTeam, type GameCtx } from './ui/ctx';
-import { NetClient, loadRejoinToken, saveRejoinToken } from './net/client';
+import { NetClient, defaultServerAddr, loadRejoinToken, saveRejoinToken } from './net/client';
 import { Lockstep } from './net/lockstep';
 import { BackgroundClock } from './net/bgclock';
 import { buildNetSetup, defaultLobbyConfig } from './net/setup';
-import { HASH_EVERY, INPUT_DELAY, REJOIN_GRACE_MS, type LobbyConfig, type TurnRecord } from './net/protocol';
+import { AI_CHAT_ID, HASH_EVERY, INPUT_DELAY, REJOIN_GRACE_MS, type LobbyConfig, type TurnRecord } from './net/protocol';
 import type { LobbyView } from './ui/lobby';
 import { Chat } from './ui/chat';
-import { AiChatter } from './ui/aichat';
+import { AiChatter, aiName } from './ui/aichat';
+import { AiGeneral, generalBase } from './ai/general';
+import { resolveAddress, type Addressing } from './ai/address';
 import { isTypingTarget } from './ui/dom';
 import { Hud } from './ui/hud';
 import { GAME_TITLE, Screens, type GameOptions } from './ui/screens';
@@ -72,6 +74,10 @@ async function main(): Promise<void> {
   let lobbyConfig: LobbyConfig = defaultLobbyConfig();
   const nameOf = new Map<number, string>(); // jamoa -> o'yinchi ismi (tarmoq o'yini)
   let chatter = new AiChatter(0);
+  /** LLM general (Gemini, relay orqali). Server/kalit bo'lmasa o'zi jim turadi — oddiy AI ishlayveradi. */
+  let general: AiGeneral | null = null;
+  /** Shu klient generalni chaqiradimi: bir kishilik o'yinda doim, tarmoqda faqat xost. */
+  const generalActive = (): boolean => !lock || !!net?.isHost;
 
   // ---- sinov maydoni (sandbox): faqat lokal; sim tiklari orasida dunyoni to'g'ridan-to'g'ri o'zgartiradi
   let sbPaused = false;
@@ -248,10 +254,26 @@ async function main(): Promise<void> {
         return;
       }
       chat.add({ name: playerName(), team: LOCAL_TEAM, text, kind: 'player' });
-      if (world) for (const l of chatter.reply(world, text)) chat.add(l);
+      const w = world;
+      if (!w) return;
+      // LLM general javob beradi; u ishlamasa (yoki xato bo'lsa) — tayyor iboralar
+      const addr = addressOf(w, LOCAL_TEAM, text);
+      if (addr.mode === 'private') return; // boshqa odamga gap — AI'lar aralashmaydi
+      const canned = (): void => {
+        if (world === w) for (const l of chatter.reply(w, text, addr.mode === 'direct' ? addr.ais : undefined)) chat.add(l);
+      };
+      if (!general?.onHumanChat(w, LOCAL_TEAM, playerName(), text, true, addr, canned)) canned();
     },
   });
   hud.root.append(chat.root);
+
+  /** Chat xabari kimga atalgan: AI ismlari va odam o'yinchilar ismlari bo'yicha. */
+  function addressOf(w: World, fromTeam: number, text: string): Addressing {
+    const people = w.players
+      .filter((p) => p.alive || !p.ai)
+      .map((p) => ({ team: p.team, ai: !!p.ai, name: p.ai ? aiName(p.team) : lock ? (nameOf.get(p.team) ?? '') : playerName() }));
+    return resolveAddress(text, people, fromTeam);
+  }
 
   function playerName(): string {
     try {
@@ -284,6 +306,7 @@ async function main(): Promise<void> {
     setSpectating(false);
     world = World.create(structuredClone(s));
     chatter = new AiChatter(s.seed);
+    startGeneral(s);
     chat.clear();
     renderer.setWorld(world);
     renderer.setFog(options.fog, LOCAL_TEAM, !!options.fogKeep);
@@ -334,7 +357,35 @@ async function main(): Promise<void> {
     input.enabled = true;
   }
 
+  /** Har o'yin uchun yangi general (AI bor va sinov maydoni emas). */
+  function startGeneral(s: GameSetup): void {
+    general?.dispose();
+    general = null;
+    if (s.sandbox || !s.players.some((p) => p.ai)) return;
+    const base = generalBase(lock ? netAddr : defaultServerAddr());
+    general = new AiGeneral(base, {
+      submit: (cmd) => {
+        if (lock) lock.submit(cmd);
+        else queue.push({ team: LOCAL_TEAM, cmd });
+      },
+      say: (team, text) => {
+        if (lock && net) net.sendAiChat(team, text); // server hammaga (bizga ham) qaytaradi
+        else {
+          chat.add({ name: aiName(team), team, text, kind: 'ai' });
+          general?.note(aiName(team), text);
+        }
+      },
+      nameOf: (team) => (lock ? (nameOf.get(team) ?? "O'yinchi") : playerName()),
+    });
+  }
+
+  function stopGeneral(): void {
+    general?.dispose();
+    general = null;
+  }
+
   function toMenu(): void {
+    stopGeneral();
     netClose();
     state = 'menu';
     input.enabled = false;
@@ -496,7 +547,13 @@ async function main(): Promise<void> {
       syncBgClock();
     };
     n.onTurn = (tick, cmds) => lock?.onTurn(tick, cmds);
-    n.onChat = (m) => chat.add({ name: m.name, team: m.team, text: m.text, kind: m.id === 0 ? 'system' : 'player' });
+    n.onChat = (m) => {
+      chat.add({ name: m.name, team: m.team, text: m.text, kind: m.id === 0 ? 'system' : m.id === AI_CHAT_ID ? 'ai' : 'player' });
+      if (m.id === AI_CHAT_ID) general?.note(m.name, m.text);
+      else if (m.id > 0 && world && inNetGame() && !catchingUp) {
+        general?.onHumanChat(world, m.team, m.name, m.text, n.isHost, addressOf(world, m.team, m.text));
+      }
+    };
     n.onLeft = () => {}; // server tizim xabarini (id 0) chatga o'zi yuboradi
     n.onDesync = (tick) => {
       hud.toasts.show(`Sinxronlash buzildi (tik ${tick})`, 'danger', 'desync', 5000);
@@ -562,6 +619,7 @@ async function main(): Promise<void> {
 
   /** O'yin ekranidan lobby ekraniga (ulanishni yopmasdan). */
   function leaveGameView(): void {
+    stopGeneral();
     state = 'menu';
     input.enabled = false;
     input.reset();
@@ -637,7 +695,11 @@ async function main(): Promise<void> {
       break;
     }
     if (lock) lock.afterStep(t, t % HASH_EVERY === 0 ? w.hash() : 0);
-    for (const l of chatter.onTick(w, events)) chat.add(l);
+    for (const l of chatter.onTick(w, events)) {
+      chat.add(l);
+      general?.note(l.name, l.text);
+    }
+    general?.tick(w, events, generalActive());
     renderer.addEvents(events);
     audio.handleEvents(events, renderer.cam, LOCAL_TEAM, (x, y) => renderer.fog.pointVisible(x, y));
     stats.onEvents(w, events);

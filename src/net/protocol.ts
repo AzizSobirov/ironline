@@ -47,7 +47,7 @@ export interface LobbyConfig {
   fog: boolean;
   /** Tuman rejimi: borilgan joy ochiq qoladi (yo'q — klassik). */
   fogKeep?: boolean;
-  ai: Array<'easy' | 'normal' | 'hard'>; // qo'shimcha AI raqiblar (odamlar + ai <= MAX_PLAYERS va xarita sig'imi)
+  ai: Array<'easy' | 'normal' | 'hard' | 'brutal'>; // qo'shimcha AI raqiblar (odamlar + ai <= MAX_PLAYERS va xarita sig'imi)
   /** Jamoalar rejimi (aks holda har kim o'zi uchun). */
   teams?: boolean;
   /** Odamlar ittifoqi, indeks = lobby jamoasi (team). Berilmasa xaritaning standart taqsimoti (ui/maps.ts defaultAlly). */
@@ -67,7 +67,8 @@ export type ClientMsg =
   | { t: 'join'; roomId: number }
   | { t: 'ping'; ts: number } // RTT o'lchash: server darhol 'pong' bilan qaytaradi
   | { t: 'leave' } // xonadan chiqish; o'yinda bo'lsa butunlay (qayta qo'shilib bo'lmaydi)
-  | { t: 'chat'; text: string }; // lobby va o'yin davomida; server ism/jamoa qo'shib hammaga (yuboruvchiga ham) tarqatadi
+  | { t: 'chat'; text: string } // lobby va o'yin davomida; server ism/jamoa qo'shib hammaga (yuboruvchiga ham) tarqatadi
+  | { t: 'aiChat'; team: number; text: string }; // faqat xost, o'yinda: AI general (LLM) gapi; server AI ismi bilan tarqatadi
 
 // ------------------------------------------------------------------ server -> klient
 export type ServerMsg =
@@ -91,8 +92,18 @@ export type ServerMsg =
   | { t: 'turn'; tick: number; cmds: TeamCommand[] }
   | { t: 'left'; id: number; team: number } // o'yin davomida uzildi (server uning buyruqlarini bo'sh deb hisoblaydi)
   | { t: 'desync'; tick: number }
-  | { t: 'chat'; id: number; team: number; name: string; text: string } // id 0 = server tizim xabari
+  | { t: 'chat'; id: number; team: number; name: string; text: string } // id 0 = server tizim xabari, AI_CHAT_ID = AI gapi
   | { t: 'error'; msg: string };
+
+/** 'chat' xabaridagi id: AI raqib gapi (xost general orqali yuborgan). */
+export const AI_CHAT_ID = -1;
+
+// Oddiy so'z bo'lmagan ismlar: chatda "olov ochamiz" kabi gap tasodifan AI'ga murojaat bo'lib qolmasin.
+const AI_NAMES = ['Sarbon', 'Burgut', 'Alpomish', 'Barchin', "Bo'ron", 'Lochin', 'Bahodir', "To'maris"];
+/** AI raqibning ismi (chat, lobby, o'yin sozlamasi; klient va server bir xil). Chatda yonida "AI" belgisi turadi. */
+export function aiDisplayName(team: number): string {
+  return AI_NAMES[team] ?? `Robot ${team + 1}`;
+}
 
 /** Chat matni maksimal uzunligi (server kesadi). */
 export const CHAT_MAX = 160;

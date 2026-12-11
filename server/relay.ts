@@ -6,9 +6,12 @@ import http from 'node:http';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer, WebSocket, type RawData } from 'ws';
+import { createGeneral, type GeneralService } from './general';
 import type { Command, GameSetup, TeamCommand } from '../src/sim/types';
 import {
+  AI_CHAT_ID,
   CHAT_MAX,
+  aiDisplayName,
   MAX_PLAYERS,
   MAX_ROOMS,
   NET_PORT,
@@ -83,6 +86,8 @@ export function startRelay(opts: {
   host?: string;
   graceMs?: number;
   pingMs?: number;
+  /** AI general (Gemini proksi). Berilmasa muhit o'zgaruvchilaridan yaratiladi. */
+  general?: GeneralService;
 }): Promise<RelayHandle> {
   const log = opts.log ? (...a: unknown[]) => console.log('[relay]', ...a) : () => {};
   const graceMs = opts.graceMs ?? REJOIN_GRACE_MS;
@@ -426,9 +431,12 @@ export function startRelay(opts: {
         let byTeam = room.pending.get(tick);
         if (!byTeam) room.pending.set(tick, (byTeam = new Map()));
         if (byTeam.has(p.team)) return; // takroriy
+        const isHost = p.id === hostId(room);
         const clean = cmds
           .slice(0, MAX_CMDS_PER_TICK)
-          .filter((c) => c && typeof c === 'object' && typeof (c as { type?: unknown }).type === 'string');
+          .filter((c) => c && typeof c === 'object' && typeof (c as { type?: unknown }).type === 'string')
+          // AI general rejasi faqat xostdan (boshqa o'yinchi raqib AI'ni "uxlatib" qo'ymasin)
+          .filter((c) => isHost || c.type !== 'aiPlan');
         byTeam.set(p.team, clean);
         tryFlush(room);
         return;
@@ -442,6 +450,20 @@ export function startRelay(opts: {
         if (p.chatTimes.length >= CHAT_RATE_MAX) return;
         p.chatTimes.push(now);
         broadcast(room, { t: 'chat', id: p.id, team: p.team, name: p.name, text });
+        return;
+      }
+      case 'aiChat': {
+        // faqat xost, faqat o'yinda va faqat setup'dagi AI jamoasi nomidan
+        if (!p || !room || !p.active || !room.inGame || p.id !== hostId(room) || typeof msg.text !== 'string') return;
+        const team = msg.team;
+        if (!Number.isInteger(team) || !room.setup?.players.some((q) => q.team === team && q.ai)) return;
+        const text = msg.text.trim().slice(0, CHAT_MAX);
+        if (!text) return;
+        const now = Date.now();
+        p.chatTimes = p.chatTimes.filter((t) => now - t < CHAT_RATE_WINDOW_MS);
+        if (p.chatTimes.length >= CHAT_RATE_MAX) return;
+        p.chatTimes.push(now);
+        broadcast(room, { t: 'chat', id: AI_CHAT_ID, team, name: aiDisplayName(team), text });
         return;
       }
       case 'hash': {
@@ -468,7 +490,9 @@ export function startRelay(opts: {
 
   return new Promise((resolve, reject) => {
     // Oddiy HTTP so'rovlarga 200 (bulut hostinglarning health-check'i uchun), WebSocket shu portda upgrade bo'ladi.
-    const httpServer = http.createServer((_req, res) => {
+    const general = opts.general ?? createGeneral({ log });
+    const httpServer = http.createServer((req, res) => {
+      if (general.handle(req, res)) return;
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
       res.end('relay ok\n');
     });
@@ -551,6 +575,12 @@ export function lanAddresses(): string[] {
 
 const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
+  // Lokal ishga tushirishda .env (GEMINI_API_KEYS va h.k.) — Render'da muhit o'zgaruvchilari panelda beriladi.
+  try {
+    process.loadEnvFile?.('.env');
+  } catch {
+    // .env yo'q — muhit o'zgaruvchilari bilan davom
+  }
   // Bulut hostinglar (Render, Fly.io, Railway) portni PORT muhit o'zgaruvchisi orqali beradi.
   const port = Number(process.argv[2]) || Number(process.env.PORT) || NET_PORT;
   startRelay({ port, host: '0.0.0.0', log: true }).then(

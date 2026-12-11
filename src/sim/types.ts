@@ -34,7 +34,7 @@ export interface MapView {
 
 // ------------------------------------------------------------------ o'yinchi
 
-export type AiLevel = 'easy' | 'normal' | 'hard';
+export type AiLevel = 'easy' | 'normal' | 'hard' | 'brutal';
 
 export interface PlayerSetup {
   team: number; // 0..5: o'yinchi o'rni (rang, boshlang'ich joy, mulk)
@@ -173,7 +173,26 @@ export type Command =
   /** Transport(lar) yukini (x,y) atrofiga tushirish. */
   | { type: 'unload'; ids: number[]; x: number; y: number; queued?: boolean }
   /** Atom stansiyasidan (ids ichidagi zaxirasi bor birinchi stansiya) bitta raketa uchirish. */
-  | { type: 'launch'; ids: number[]; x: number; y: number };
+  | { type: 'launch'; ids: number[]; x: number; y: number }
+  /**
+   * AI "general" (LLM) strategiyasi: odam o'yinchining klienti (tarmoqda xost) yuboradi, sim uni `ai` jamoasining
+   * AiController'iga beradi. Lockstep oqimida kelgani uchun hamma klientda bir xil qo'llanadi.
+   */
+  | { type: 'aiPlan'; ai: number; stance: AiStance; focus: AiFocus; target: number };
+
+/** General strategiyasi: auto — AI o'zi hal qiladi. */
+export type AiStance = 'auto' | 'attack' | 'defend' | 'expand';
+export const AI_STANCES: readonly AiStance[] = ['auto', 'attack', 'defend', 'expand'];
+/** Ishlab chiqarish yo'nalishi. */
+export type AiFocus = 'auto' | 'land' | 'armor' | 'air' | 'artillery';
+export const AI_FOCUSES: readonly AiFocus[] = ['auto', 'land', 'armor', 'air', 'artillery'];
+
+export interface AiPlan {
+  stance: AiStance;
+  focus: AiFocus;
+  /** Asosiy nishon jamoasi (-1 — eng qulay dushman). */
+  target: number;
+}
 
 /** step() ga beriladigan buyruq + kim yubordi (sim jamoani tekshiradi). */
 export interface TeamCommand {

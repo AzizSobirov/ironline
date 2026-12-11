@@ -89,6 +89,13 @@ describe('AI vs AI', () => {
     expect(s.strongWins).toBeGreaterThanOrEqual(seeds.length - 2);
   }, 120000);
 
+  it("brutal hard'ni ko'pincha yengadi", () => {
+    const seeds = [1, 2, 3, 4, 5, 6];
+    const s = series(seeds, 'brutal', 'hard');
+    expect(s.ended).toBeGreaterThanOrEqual(seeds.length - 2);
+    expect(s.strongWins).toBeGreaterThanOrEqual(seeds.length - 1);
+  }, 180000);
+
   it("easy harakatsiz o'yinchiga 8 daqiqadan oldin hujum qilmaydi; hard ekstraktorlarni T2 ga yangilaydi va ta'mirlash maskani quradi", () => {
     for (const seed of [3, 4]) {
       const w = World.create({ seed, players: [{ team: 0, ai: null }, { team: 1, ai: 'easy' }], startCredits: 2000 });
@@ -179,4 +186,35 @@ describe('AI xarakterlari', () => {
     expect(built.has('nuke_silo') || produced.has('transport')).toBe(true);
     expect(launches + boarded).toBeGreaterThan(0);
   }, 300000);
+});
+
+describe('AI general rejasi (aiPlan)', () => {
+  const mk = () => World.create({ seed: 5, players: [{ team: 0, ai: null }, { team: 1, ai: 'hard' }, { team: 2, ai: 'hard' }], startCredits: 2000 });
+
+  it("faqat odamdan qabul qilinadi, faqat AI jamoasiga, nishon faqat dushman", () => {
+    const w = mk();
+    w.step([{ team: 1, cmd: { type: 'aiPlan', ai: 2, stance: 'attack', focus: 'air', target: 0 } }]);
+    expect(w.aiPlanOf(2)).toBeNull();
+    w.step([{ team: 0, cmd: { type: 'aiPlan', ai: 0, stance: 'attack', focus: 'air', target: 1 } }]);
+    w.step([{ team: 0, cmd: { type: 'aiPlan', ai: 2, stance: 'bogus' as never, focus: 'air', target: 1 } }]);
+    expect(w.aiPlanOf(2)).toBeNull();
+    w.step([{ team: 0, cmd: { type: 'aiPlan', ai: 2, stance: 'attack', focus: 'air', target: 2 } }]);
+    w.step([]); // reja think() da "hozirgi tik" bilan baholanadi
+    expect(w.aiPlanOf(2)).toEqual({ stance: 'attack', focus: 'air', target: -1 });
+    w.step([{ team: 0, cmd: { type: 'aiPlan', ai: 2, stance: 'defend', focus: 'armor', target: 1 } }]);
+    w.step([]);
+    expect(w.aiPlanOf(2)).toEqual({ stance: 'defend', focus: 'armor', target: 1 });
+  });
+
+  it('reja deterministik va 2 daqiqadan keyin eskiradi', () => {
+    const run = () => {
+      const w = mk();
+      while (w.tick < 6000) w.step(w.tick === 600 ? [{ team: 0, cmd: { type: 'aiPlan', ai: 1, stance: 'attack', focus: 'armor', target: 2 } }] : []);
+      return w;
+    };
+    const a = run();
+    const b = run();
+    expect(a.hash()).toBe(b.hash());
+    expect(a.aiPlanOf(1)).toBeNull();
+  }, 60000);
 });

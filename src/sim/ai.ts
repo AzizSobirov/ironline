@@ -3,7 +3,7 @@
 // ob'ektlar id tartibida ko'riladi, dunyo faqat WorldView orqali o'qiladi.
 import { cargoSize, getDef } from './defs';
 import { Rng, TILE, idiv } from './math';
-import type { AiLevel, Command, Entity, WorldView } from './types';
+import type { AiFocus, AiLevel, AiPlan, Command, Entity, WorldView } from './types';
 import { paramsFor, type AiParams } from './ai/params';
 import { findSpot, type Lane } from './ai/placement';
 import { makePersona, type Persona } from './ai/persona';
@@ -13,6 +13,15 @@ const MIN = 1200; // 1 daqiqa = 1200 tik
 const HQ_GUN_VALUE = 800;
 /** To'lqin bitta nishonga shuncha tikdan ko'p urinmaydi. */
 const TARGET_TIMEOUT = 2 * MIN;
+/** General rejasi shuncha vaqt amal qiladi (yangilanmasa AI o'z holiga qaytadi — general o'chib qolsa ham). */
+const PLAN_TTL = 2 * MIN;
+/** General tanlagan yo'nalish bo'yicha sevimli birliklar. */
+const FOCUS_UNITS: Record<Exclude<AiFocus, 'auto'>, readonly string[]> = {
+  land: ['light_tank', 'flame_tank', 'heavy_tank', 'hover'],
+  armor: ['heavy_tank', 'mammoth', 'laser_tank', 'pd_tank'],
+  air: ['gunship', 'heavy_gunship', 'bomber', 'heavy_bomber'],
+  artillery: ['artillery', 'missile_tank', 'pd_tank', 'heavy_tank'],
+};
 
 interface Pending {
   defId: string;
@@ -216,6 +225,10 @@ export class AiController {
   private nextDroneTick = 0;
 
   private cmds: Command[] = [];
+  /** General (LLM) rejasi va u kelgan tik. */
+  private planRaw: AiPlan | null = null;
+  private planTick = 0;
+  private planNow = 0;
   /** Shu o'ylashda band qilingan resurs / joylar (tile indeksi). */
   private reserved = new Set<number>();
 
@@ -231,7 +244,21 @@ export class AiController {
     this.phase = (team * 7 + 3) % this.p.interval;
   }
 
+  /** General rejasi (sim 'aiPlan' buyrug'idan). auto/auto/-1 — rejani bekor qilish. */
+  setPlan(plan: AiPlan, tick: number): void {
+    const empty = plan.stance === 'auto' && plan.focus === 'auto' && plan.target < 0;
+    if ((this.planRaw?.target ?? -1) !== plan.target) this.waveTargetId = 0;
+    this.planRaw = empty ? null : { ...plan };
+    this.planTick = tick;
+  }
+
+  /** Amaldagi reja (muddati o'tmagan). */
+  get plan(): AiPlan | null {
+    return this.planRaw && this.planNow - this.planTick < PLAN_TTL ? this.planRaw : null;
+  }
+
   think(w: WorldView): Command[] {
+    this.planNow = w.tick;
     if (w.winner >= 0) return [];
     if ((w.tick + this.phase) % this.p.interval !== 0) return [];
     let me = null;
@@ -532,6 +559,7 @@ export class AiController {
     const free = this.freeNodes(w, s);
     this.freeNodeCount = free.length;
     let want = free.length >= 4 ? this.p.buildersMax : this.p.builders;
+    if (this.plan?.stance === 'expand') want++;
     if (free.length === 0) want = Math.min(want, 2);
     const have = this.count(s, 'builder');
     if (s.hq && s.hq.queue.length === 0 && have < want && this.capLeft(w, s) > 0) {
@@ -692,8 +720,11 @@ export class AiController {
     }
     const wantLaser = this.wantLaserTurrets(w, s);
     if (s.laserTurrets.length < wantLaser && c >= 300 && w.isUnlocked('laser_turret', this.team)) return 'laser_turret';
-    if (t >= p.turretFromTick) {
-      let wantT = Math.min(p.maxTurrets, 1 + idiv(t - p.turretFromTick, 5 * MIN));
+    const plan = this.plan;
+    const defend = plan?.stance === 'defend';
+    if (t >= p.turretFromTick || (defend && t >= 2 * MIN)) {
+      let wantT = Math.min(p.maxTurrets, 1 + idiv(Math.max(0, t - p.turretFromTick), 5 * MIN));
+      if (defend) wantT = Math.min(p.maxTurrets + 2, wantT + 2);
       if (t - this.lastThreatTick < 2 * MIN) wantT = Math.min(p.maxTurrets + 1, wantT + 1);
       if (s.turrets.length < wantT) return 'turret';
     }
@@ -704,8 +735,10 @@ export class AiController {
     if (p.repairBayFromTick > 0 && t >= p.repairBayFromTick && s.bays.length === 0 && w.isUnlocked('repair_bay', this.team)) {
       return 'repair_bay';
     }
-    const airOk = p.airFromTick > 0 && t >= p.airFromTick && w.isUnlocked('factory_air', this.team);
+    const airFocus = plan?.focus === 'air' && t >= 3 * MIN;
+    const airOk = ((p.airFromTick > 0 && t >= p.airFromTick) || airFocus) && w.isUnlocked('factory_air', this.team);
     if (airOk && air === 0) return 'factory_air';
+    if (airFocus && air < p.maxAirFactories + 1 && c >= 400) return 'factory_air';
     if (p.labFromTick > 0 && t >= p.labFromTick && s.labs.length === 0 && w.incomeOf(this.team) >= 32 && w.isUnlocked('lab', this.team)) {
       return 'lab';
     }
@@ -1074,7 +1107,7 @@ export class AiController {
       idiv(this.count(s, 'missile_tank') * getDef('missile_tank').cost, 2) +
       idiv(this.count(s, 'laser_tank') * getDef('laser_tank').cost, 3) +
       s.aaTurrets.length * 160;
-    const pct = this.level === 'easy' ? 100 : this.level === 'normal' ? 80 : 60;
+    const pct = this.level === 'easy' ? 100 : this.level === 'normal' ? 80 : this.level === 'hard' ? 60 : 50;
     return aaV * 100 < s.enemyAirV * pct;
   }
 
@@ -1178,6 +1211,11 @@ export class AiController {
       can.includes(id) && !SPECIAL_IDS.has(id) && getDef(id).category === 'unit' && w.isUnlocked(id, this.team) &&
       (id !== 'artillery' || this.p.useArtillery) && ((id !== 'bomber' && id !== 'heavy_bomber') || this.p.useBombers);
     const r = this.rng.int(100);
+    const focus = this.plan?.focus ?? 'auto';
+    if (focus !== 'auto' && r < 55) {
+      const favs = FOCUS_UNITS[focus].filter(ok);
+      if (favs.length) return favs[this.rng.int(favs.length)];
+    }
     if (r < this.persona.variety) {
       const favs = this.persona.favorites.filter(ok);
       if (favs.length) return favs[this.rng.int(favs.length)];
@@ -1191,7 +1229,7 @@ export class AiController {
   /** Nechta lazer turret kerak: dushmanda atom stansiyasi bo'lsa — HQ atrofida bir nechta. */
   private wantLaserTurrets(w: WorldView, s: Snap): number {
     if (!s.landF.length) return 0;
-    if (s.enemySilos > 0) return this.level === 'hard' ? 4 : this.level === 'normal' ? 3 : 2;
+    if (s.enemySilos > 0) return this.level === 'brutal' ? 5 : this.level === 'hard' ? 4 : this.level === 'normal' ? 3 : 2;
     if (w.tick < this.p.turretFromTick) return 0;
     if (s.enemyRangedV > 3500) return Math.max(2, this.persona.laserTurrets);
     return this.persona.laserTurrets;
@@ -1591,7 +1629,11 @@ export class AiController {
     const ratio = Math.max(70, this.p.attackRatio - idiv((w.tick - this.lastWaveEnd) * 10, MIN));
     // himoya binolarining yarmi ham hisobga olinadi: baza hujumida himoyachi ustunlikka ega
     const strongEnough = homeV * 100 >= (s.enemyArmyV + idiv(s.enemyStaticV, 2)) * ratio;
-    const launch = w.tick >= this.p.firstAttackTick && ((homeV >= thr && strongEnough) || (capped && homeV >= idiv(thr, 2)));
+    const stance = this.plan?.stance ?? 'auto';
+    let launch = w.tick >= this.p.firstAttackTick && ((homeV >= thr && strongEnough) || (capped && homeV >= idiv(thr, 2)));
+    // general: "hujum" — chegaraning yarmi yetarli va erta ham chiqadi; "mudofaa"/"kengayish" — faqat armiya to'lib qolsa
+    if (stance === 'attack') launch ||= w.tick >= Math.min(this.p.firstAttackTick, 3 * MIN) && homeV >= idiv(thr, 2);
+    else if (stance === 'defend' || stance === 'expand') launch = capped && homeV >= idiv(thr, 2);
     if (threat.value === 0 && home.length && (launch || (wave.length > 0 && this.joinWave(home, homeV, thr)))) {
       for (const u of home) {
         this.wave.add(u.id);
@@ -1657,7 +1699,7 @@ export class AiController {
       tgt = undefined;
     }
     if (!tgt || tgt.hp <= 0 || !w.isEnemy(this.team, tgt.team)) {
-      tgt = this.pickTarget(s, cx, cy, w.tick >= 12 * MIN, this.staleTargetId);
+      tgt = this.pickTarget(s, cx, cy, w.tick >= 12 * MIN, this.staleTargetId, this.plan?.target ?? -1);
       this.waveTargetId = tgt ? tgt.id : 0;
       this.waveTargetTick = w.tick;
     }
@@ -1724,12 +1766,14 @@ export class AiController {
   }
 
   /** Hujum nishoni: avval ekstraktorlar, keyin HQ, keyin boshqa binolar. */
-  private pickTarget(s: Snap, cx: number, cy: number, late: boolean, skipId: number): Entity | undefined {
+  private pickTarget(s: Snap, cx: number, cy: number, late: boolean, skipId: number, focusTeam = -1): Entity | undefined {
     let best: Entity | undefined;
     let bestScore = Infinity;
     for (const b of s.enemyBuildings) {
       if (b.id === skipId) continue;
       let dd = isqrtSmall(d2(cx, cy, b.x, b.y));
+      // general tanlagan raqib birinchi
+      if (focusTeam >= 0 && b.team !== focusTeam) dd += 60 * TILE;
       // erta: iqtisodga zarba (ekstraktorlar); kech (12+ daqiqa): o'yinni tugatish uchun HQ
       const fam = familyOf(b.defId);
       if (fam === 'extractor') dd -= late ? 2 * TILE : 10 * TILE;
